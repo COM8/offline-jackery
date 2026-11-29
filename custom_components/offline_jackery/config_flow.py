@@ -59,7 +59,7 @@ CONF_INVERT_POWER = "invert_power"
 CONF_BRIDGE_PROTOCOL = "bridge_protocol"
 CONF_3P_BIND_KEY = "jackery_3p_bind_key"
 BRIDGE_LABELS = {
-    PROTOCOL_HOMEWIZARD_P1: "Shelly Pro 3EM <-> HomeWizard P1 bridge",
+    PROTOCOL_HOMEWIZARD_P1: "HomeWizard P1 Meter bridge",
     PROTOCOL_JACKERY_3P: "Jackery Smart Meter 3P bridge",
     PROTOCOL_HOMEY: "Homey Energy Dongle bridge",
 }
@@ -142,11 +142,17 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_menu(
             step_id="user",
             menu_options={
-                "homey_bridge": "Homey Energy Dongle bridge",
-                "jackery": "Jackery SolarVault",
-                "shelly_bridge": "Local Shelly Pro 3EM <-> HomeWizard P1 bridge",
-                "jackery_3p_bridge": "Jackery Smart Meter 3P bridge",
+                "jackery": "New Jackery SolarVault",
+                "bridge_type": "Local Shelly Pro 3EM bridge",
             },
+        )
+
+    async def async_step_bridge_type(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Choose the meter protocol to present to the SolarVault."""
+        del user_input
+        return self.async_show_menu(
+            step_id="bridge_type",
+            menu_options={BRIDGE_STEP_IDS[protocol]: BRIDGE_LABELS[protocol] for protocol in (PROTOCOL_HOMEY, PROTOCOL_HOMEWIZARD_P1, PROTOCOL_JACKERY_3P)},
         )
 
     async def async_step_jackery(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:

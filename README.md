@@ -82,13 +82,13 @@ urls:
 
 ## Smart meter bridges
 
+In Home Assistant, go to **Offline Jackery → Add device → Local Shelly Pro 3EM bridge** and choose the meter type to emulate. All three options require a local Shelly Pro 3EM. The bridge forwards its readings to the SolarVault using the selected meter protocol.
+
 Choose **Homey Energy Dongle** for the fastest updates. It pushes fresh readings every **500 ms** when the Shelly responds in time. HomeWizard P1 and Jackery Smart Meter 3P read the Shelly every **1 second** and serve the latest reading when the SolarVault polls. The SolarVault polls the 3P meter about every **2 seconds**.
 
 ### Local Shelly Pro 3EM <-> HomeWizard P1 Meter Bridge
 
-You can add a Shelly Pro 3EM <-> HomeWizard P1 Meter bridge from the same integration:
-
-1. In Home Assistant go to `Settings` -> `Devices & services` -> `Offline Jackery` -> `Add device` and choose `Local Shelly Pro 3EM <-> HomeWizard P1 Meter bridge`.
+1. In the bridge menu, choose **HomeWizard P1 Meter bridge**.
 2. Enter the Shelly's local address and the Home Assistant host's LAN IPv4 address. The latter must be reachable by your Jackery device.
 3. Keep the generated virtual meter serial. SolarVault connects to TCP port **80** on the advertised IPv4 address. Use port 80 for the listener or forward that port to your configured listener.
 4. On the SolarVault device page in Home Assistant, choose the P1 bridge from **Smart-meter source**. This binds the meter over the integration's Bluetooth connection. You can also add the HomeWizard P1 Meter through the Jackery app.
@@ -106,7 +106,7 @@ Each entry polls only the Shelly's local Gen2 RPC API, serves HomeWizard API v1 
 
 ### Jackery Smart Meter 3P bridge
 
-Choose **Jackery Smart Meter 3P bridge** when adding a device, enter the Shelly address and the Home Assistant host's LAN IPv4 address, and keep port **80**. Use a stable virtual serial of 6–15 letters or digits and a generated hexadecimal bind key. The key is advertised on the LAN as part of the service name.
+In the bridge menu, choose **Jackery Smart Meter 3P bridge**, enter the Shelly address and the Home Assistant host's LAN IPv4 address, and keep port **80**. Use a stable virtual serial of 6–15 letters or digits and a generated hexadecimal bind key. The key is advertised on the LAN as part of the service name.
 
 On the SolarVault device page, choose the 3P bridge from **Smart-meter source** to bind locally over Bluetooth and use the sum of all three phases. The Android app's accessory list separately depends on Jackery's cloud recognizing the serial and bind key. Existing 3P mock entries with valid serials use the new routes after reloading. A serial longer than 15 characters needs to be replaced by creating a new bridge entry because the firmware cannot read it from the TXT record.
 
@@ -114,7 +114,7 @@ Both bridges can share the same listener. To check them from another LAN host, r
 
 ### Homey Energy Dongle bridge
 
-1. In **Offline Jackery**, choose **Add device → Homey Energy Dongle bridge**.
+1. In the bridge menu, choose **Homey Energy Dongle bridge**.
 2. Enter the Shelly Pro 3EM address and the Home Assistant host’s LAN IPv4 address. Keep the generated four-character dongle ID. The default WebSocket port is **80**.
 3. On the SolarVault device page, choose the Homey bridge under **Smart-meter source** to bind it over Bluetooth.
 

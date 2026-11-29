@@ -5,14 +5,24 @@
       "user": {
         "title": "Choose what to add",
         "menu_options": {
+          "jackery": "New Jackery SolarVault",
+          "bridge_type": "Local Shelly Pro 3EM bridge"
+        },
+        "menu_option_descriptions": {
+          "jackery": "Connect directly to a SolarVault over Bluetooth.",
+          "bridge_type": "Use readings from an existing local Shelly Pro 3EM for SolarVault meter following."
+        }
+      },
+      "bridge_type": {
+        "title": "Choose a Shelly Pro 3EM bridge",
+        "description": "All three options require a local Shelly Pro 3EM. The bridge reads that Shelly and presents its measurements to the SolarVault as the meter type you select.",
+        "menu_options": {
           "homey_bridge": "Homey Energy Dongle bridge",
-          "jackery": "Jackery SolarVault",
-          "shelly_bridge": "Local Shelly Pro 3EM <-> HomeWizard P1 bridge",
+          "shelly_bridge": "HomeWizard P1 Meter bridge",
           "jackery_3p_bridge": "Jackery Smart Meter 3P bridge"
         },
         "menu_option_descriptions": {
           "homey_bridge": "Fastest meter bridge. Pushes fresh Shelly readings every 500 ms over WebSocket when the Shelly responds in time.",
-          "jackery": "Connect directly to a SolarVault over Bluetooth.",
           "shelly_bridge": "Reads the Shelly every second and serves the latest reading when the SolarVault polls.",
           "jackery_3p_bridge": "Reads the Shelly every second. SolarVault firmware 1.6.0 polls about every 2 seconds."
         }
@@ -34,7 +44,7 @@
         }
       },
       "shelly_bridge": {
-        "title": "Add local Shelly Pro 3EM <-> HomeWizard P1 bridge",
+        "title": "Add HomeWizard P1 Meter bridge",
         "description": "This exposes one Shelly Pro 3EM as a HomeWizard P1 meter. The bridge reads the Shelly every second and serves the latest reading when the SolarVault polls. Use standard HTTP port 80 for Jackery compatibility. The advertised address must be the Home Assistant host's LAN IPv4 address reachable by the SolarVault.",
         "data": {
           "shelly_host": "Shelly hostname, IP, or base URL",
@@ -59,7 +69,7 @@
       },
       "jackery_3p_bridge": {
         "title": "Add Jackery Smart Meter 3P bridge",
-        "description": "This serves local Shelly readings using the SolarVault 3P protocol. The bridge reads the Shelly every second. SolarVault firmware 1.6.0 polls the bridge about every 2 seconds. Use the Home Assistant host's reachable LAN IPv4 address and TCP port 80. Select this bridge from the SolarVault's Smart-meter source control to bind over Bluetooth.",
+        "description": "This bridge requires a local Shelly Pro 3EM. It reads the Shelly every second and presents it as a Jackery Smart Meter 3P. SolarVault firmware 1.6.0 polls the bridge about every 2 seconds. Use the Home Assistant host's reachable LAN IPv4 address and TCP port 80. Select this bridge from the SolarVault's Smart-meter source control to bind over Bluetooth.",
         "data": {
           "shelly_host": "Shelly hostname, IP, or base URL",
           "bridge_serial": "Virtual 3P serial (6 to 15 letters or digits)",
