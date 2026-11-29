@@ -1,90 +1,92 @@
 # Copyright (C) 2026 Fabian Sauter
 
-"""Tests for user-facing SolarVault entity metadata."""
+"""Tests for firmware-backed SolarVault entity metadata."""
 
+from types import SimpleNamespace
+
+import pytest
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 
-from custom_components.offline_jackery.sensor import (
-    FIELD_METADATA,
-    UNIT_CELSIUS,
-    UNIT_DBM,
-    UNIT_WATT,
-    UNIT_WATT_HOUR,
-    friendly_name,
-    native_sensor_value,
-    numeric_value,
-    property_description,
-    sensor_type_for,
+from custom_components.offline_jackery.sensor import OfflineJackerySensor
+from custom_components.offline_jackery.telemetry import FIELD_METADATA, boolean_value, field_for, numeric_value, read_fields
+
+
+def test_known_fields_have_names_descriptions_and_valid_icons() -> None:
+    for field in FIELD_METADATA.values():
+        assert field.name
+        assert len(field.description.split()) >= 5
+        assert field.icon.startswith("mdi:")
+
+
+@pytest.mark.parametrize(
+    ("path", "raw", "expected"),
+    [
+        ("system.pvEgy", 35811, 358110),
+        ("telemetry.pv1Egy", "17228", 172280),
+        ("accessories.meter.ABCD.aPhaseEgy", 26899, 268990),
+        ("accessories.battery.ABCD.inEgy", 9889, 98890),
+        ("telemetry.cellTemp", 96, 9.6),
+        ("system.ongridStat", 1, "connected"),
+        ("system.ongridStat", 99, "unknown"),
+        ("system.workModel", "2", "self_consumption"),
+        ("telemetry.wname", "001234", "001234"),
+        ("telemetry.pvPw", "missing", None),
+        ("telemetry.pvPw", float("nan"), None),
+    ],
 )
+def test_decode_ble_fields(path: str, raw: object, expected: object) -> None:
+    field = field_for(path)
+    assert field is not None
+    assert field.decode(raw) == expected
 
 
-def test_known_fields_have_friendly_names_and_descriptions() -> None:
-    for path, (name, description, _unit) in FIELD_METADATA.items():
-        assert friendly_name(path) == name
-        assert property_description(path) == description
-        assert name
-        assert description
+def test_classes_match_verified_field_semantics() -> None:
+    delay = FIELD_METADATA["system.offGridTime"]
+    assert (delay.device_class, delay.unit, delay.state_class) == (SensorDeviceClass.DURATION, "s", None)
+    limit = FIELD_METADATA["telemetry.socChgLimit"]
+    assert (limit.device_class, limit.unit, limit.state_class) == (None, "%", None)
+    energy = FIELD_METADATA["telemetry.pv1Egy"]
+    assert (energy.device_class, energy.unit, energy.state_class) == (SensorDeviceClass.ENERGY, "Wh", SensorStateClass.TOTAL_INCREASING)
+    assert FIELD_METADATA["telemetry.batSoc"].device_class is SensorDeviceClass.BATTERY
 
 
-def test_known_units_match_the_reverse_engineered_field_types() -> None:
-    assert FIELD_METADATA["telemetry.batInPw"][2] == UNIT_WATT
-    assert FIELD_METADATA["system.gridOutPw"][2] == UNIT_WATT
-    assert FIELD_METADATA["telemetry.cellTemp"][2] == UNIT_CELSIUS
-    assert FIELD_METADATA["telemetry.wsig"][2] == UNIT_DBM
-    assert FIELD_METADATA["telemetry.batSoc"][2] is None
+def test_discovery_ignores_malformed_keys_and_preserves_control_entities() -> None:
+    paths = {
+        "system.standbyPw": 25,
+        "system.standbyPww": 25,
+        "system.pvEgy": 10,
+        "system.pvEEgy": 10,
+        "system.maxFeedGrid": 800,
+        "telemetry.swEps": True,
+        "accessories.battery.PACK1.isFirmwareUpgrade": 0,
+        "accessories.meter.1234.aPhaseEgy": 2,
+        "accessories.meter.1234.bindKey": 100,
+    }
+    assert read_fields(paths).keys() == {"system.standbyPw", "system.pvEgy", "accessories.meter.1234.aPhaseEgy"}
+    assert read_fields(paths, binary=True).keys() == {"accessories.battery.PACK1.isFirmwareUpgrade"}
 
 
-def test_pv_energy_is_a_cumulative_energy_sensor() -> None:
-    path = "telemetry.pv.0.egy"
-    assert friendly_name(path) == "PV1 Energy"
-    assert property_description(path).startswith("Cumulative energy")
-    assert UNIT_WATT_HOUR == "Wh"
+@pytest.mark.parametrize(("raw", "expected"), [(True, True), ("1", True), (0, False), ("0", False), (2, None), ("off", None)])
+def test_boolean_codes(raw: object, expected: bool | None) -> None:
+    assert boolean_value(raw) is expected
 
 
-def test_phase_energy_is_a_cumulative_energy_sensor_with_a_friendly_name() -> None:
-    path = "telemetry.cts.0.aPhaseEgy"
-    assert friendly_name(path) == "Cts1 A Phase Energy"
-    assert sensor_type_for(path, 1234) == (
-        SensorDeviceClass.ENERGY,
-        UNIT_WATT_HOUR,
-        SensorStateClass.TOTAL_INCREASING,
-    )
-
-
-def test_new_numeric_fields_default_to_measurements() -> None:
-    assert sensor_type_for("telemetry.unknownReading", 12.5) == (
-        None,
-        None,
-        SensorStateClass.MEASUREMENT,
-    )
-    assert sensor_type_for("telemetry.unknownLabel", "test") == (None, None, None)
-
-
-def test_numeric_protocol_strings_are_published_as_numbers() -> None:
+def test_number_coercion_rejects_untyped_and_nonfinite_inputs() -> None:
     assert numeric_value("123") == 123
     assert numeric_value("12.5") == 12.5
-    assert numeric_value("not a number") == "not a number"
+    assert numeric_value("not a number") is None
+    assert numeric_value("1e1000") is None
 
 
-def test_cell_temperature_is_converted_from_tenths_of_a_degree() -> None:
-    assert native_sensor_value("telemetry.cellTemp", 300) == 30
-    assert native_sensor_value("telemetry.cellTemp", "305") == 30.5
-    assert native_sensor_value("telemetry.someOtherTemp", 300) == 300
+def test_existing_sensor_keeps_its_unique_id_and_metadata() -> None:
+    coordinator = SimpleNamespace(
+        address="00:11:22:33:44:55",
+        config_entry=SimpleNamespace(data={"serial_number": "SV123", "system_name": "SolarVault"}),
+        data={"telemetry": {"pv1Egy": 17228}},
+    )
+    entity = OfflineJackerySensor(coordinator, "telemetry.pv1Egy", FIELD_METADATA["telemetry.pv1Egy"])
 
-
-def test_verified_energy_counts_are_ten_watt_hours() -> None:
-    assert native_sensor_value("system.pvEgy", 35811) == 358110
-    assert native_sensor_value("telemetry.pv1Egy", "17228") == 172280
-    assert native_sensor_value("accessories.meter.ABCD.aPhaseEgy", 26899) == 268990
-
-
-def test_on_grid_state_is_an_enum_and_shutdown_delay_is_seconds() -> None:
-    assert native_sensor_value("system.ongridStat", 1) == "connected"
-    assert native_sensor_value("system.ongridStat", 99) == "unknown"
-    assert sensor_type_for("system.offGridTime", 120) == (SensorDeviceClass.DURATION, "s", None)
-
-
-def test_text_identifiers_and_invalid_measurements() -> None:
-    assert native_sensor_value("telemetry.wname", "001234") == "001234"
-    assert native_sensor_value("telemetry.pvPw", "missing") is None
-    assert native_sensor_value("telemetry.pvPw", float("nan")) is None
+    assert entity.unique_id == "SV123_telemetry_pv1Egy"
+    assert entity.native_value == 172280
+    assert entity.native_unit_of_measurement == "Wh"
+    assert entity.extra_state_attributes["protocol_field"] == "telemetry.pv1Egy"

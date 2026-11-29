@@ -4,6 +4,7 @@
 
 from homeassistant.components import logbook
 from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
+from homeassistant.const import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
@@ -25,6 +26,7 @@ class OfflineJackeryRefreshButton(OfflineJackeryEntity, ButtonEntity):
 
     _attr_name = "Refresh status"
     _attr_device_class = ButtonDeviceClass.UPDATE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:refresh"
 
     def __init__(self, coordinator: object) -> None:

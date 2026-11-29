@@ -13,9 +13,9 @@ Jackery cloud access is used during initial setup to obtain the device-specific 
 
 ## Features
 
-### Diret Bluetooth Connection
+### Direct Bluetooth Connection
 
-Connects directly over Bluetooth Low Energy to your device. You can read out all key properties and even set most of them!
+Read live battery, solar, grid and backup power data directly from the SolarVault. The integration also reads supported battery packs, smart meters, plugs, module versions and weather plans over Bluetooth. Entity details include a description and the original protocol field. Controls are available for backup output, meter following, grid export limits and local meter selection.
 
 ![Example of a Jackery SolarVault 3 Pro in Home Assistant](setup/hass-example.png)
 
@@ -80,7 +80,11 @@ urls:
 ```
 
 
-## Local Shelly Pro 3EM <-> HomeWizard P1 Meter Bridge
+## Smart meter bridges
+
+Choose **Homey Energy Dongle** for the fastest updates. It pushes fresh readings every **500 ms** when the Shelly responds in time. HomeWizard P1 and Jackery Smart Meter 3P read the Shelly every **1 second** and serve the latest reading when the SolarVault polls. The SolarVault polls the 3P meter about every **2 seconds**.
+
+### Local Shelly Pro 3EM <-> HomeWizard P1 Meter Bridge
 
 You can add a Shelly Pro 3EM <-> HomeWizard P1 Meter bridge from the same integration:
 
@@ -100,9 +104,9 @@ You can add a Shelly Pro 3EM <-> HomeWizard P1 Meter bridge from the same integr
 
 Each entry polls only the Shelly's local Gen2 RPC API, serves HomeWizard API v1 over HTTP, and advertises `_hwenergy._tcp.local.` with the complete HomeWizard TXT metadata. No Shelly or Jackery cloud is involved after initial setup. If the Shelly uses authentication, its password is stored in Home Assistant's config-entry storage. Keep Home Assistant, the Shelly, and SolarVault on the same trusted LAN/VLAN; this emulated HomeWizard endpoint is intentionally unauthenticated.
 
-### Experimental Jackery Smart Meter 3P bridge
+### Jackery Smart Meter 3P bridge
 
-Choose **Experimental Jackery Smart Meter 3P bridge** when adding a device, enter the Shelly address and the Home Assistant host's LAN IPv4 address, and keep port **80**. Use a stable virtual serial of 6–15 letters or digits and a generated hexadecimal bind key. The key is advertised on the LAN as part of the service name.
+Choose **Jackery Smart Meter 3P bridge** when adding a device, enter the Shelly address and the Home Assistant host's LAN IPv4 address, and keep port **80**. Use a stable virtual serial of 6–15 letters or digits and a generated hexadecimal bind key. The key is advertised on the LAN as part of the service name.
 
 On the SolarVault device page, choose the 3P bridge from **Smart-meter source** to bind locally over Bluetooth and use the sum of all three phases. The Android app's accessory list separately depends on Jackery's cloud recognizing the serial and bind key. Existing 3P mock entries with valid serials use the new routes after reloading. A serial longer than 15 characters needs to be replaced by creating a new bridge entry because the firmware cannot read it from the TXT record.
 
@@ -114,7 +118,7 @@ Both bridges can share the same listener. To check them from another LAN host, r
 2. Enter the Shelly Pro 3EM address and the Home Assistant host’s LAN IPv4 address. Keep the generated four-character dongle ID. The default WebSocket port is **80**.
 3. On the SolarVault device page, choose the Homey bridge under **Smart-meter source** to bind it over Bluetooth.
 
-The bridge reads the Shelly every **500 ms** when it can respond within that interval and pushes each successful reading as a DSMR telegram over `ws://<home-assistant-ip>:<port>/ws`. The meter path works offline and can share the listener with the P1 and 3P bridges. A connected client can check the stream from another host on the LAN. The SolarVault’s actual output response time still needs to be measured on hardware. [Homey Local API](https://support.homey.app/hc/en-us/articles/18985951863452-Homey-Energy-Dongle-Local-API)
+The bridge streams DSMR telegrams over `ws://<home-assistant-ip>:<port>/ws`. You can check the stream from another host on the LAN. The bridge works offline and can share the listener with the P1 and 3P bridges. [Homey Local API](https://support.homey.app/hc/en-us/articles/18985951863452-Homey-Energy-Dongle-Local-API)
 
 ## Operation
 

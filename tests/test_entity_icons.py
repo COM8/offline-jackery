@@ -2,18 +2,18 @@
 
 """Tests for user-facing SolarVault entity icons."""
 
-from custom_components.offline_jackery.sensor import icon_for_path
+from custom_components.offline_jackery.telemetry import FIELD_METADATA, field_for
 
 
 def test_sensor_icons_match_the_measurement_domain() -> None:
-    assert icon_for_path("telemetry.batInPw") == "mdi:battery-plus"
-    assert icon_for_path("telemetry.batOutPw") == "mdi:battery-minus"
-    assert icon_for_path("telemetry.pv.0.egy") == "mdi:solar-power"
-    assert icon_for_path("system.gridInPw") == "mdi:transmission-tower-import"
-    assert icon_for_path("system.gridOutPw") == "mdi:transmission-tower-export"
-    assert icon_for_path("telemetry.wsig") == "mdi:wifi"
+    assert FIELD_METADATA["telemetry.batInPw"].icon == "mdi:battery-plus"
+    assert FIELD_METADATA["telemetry.batOutPw"].icon == "mdi:battery-minus"
+    assert FIELD_METADATA["telemetry.pv1Egy"].icon == "mdi:solar-power"
+    assert FIELD_METADATA["system.gridInPw"].icon == "mdi:transmission-tower-import"
+    assert FIELD_METADATA["system.gridOutPw"].icon == "mdi:transmission-tower-export"
+    assert FIELD_METADATA["telemetry.wsig"].icon == "mdi:wifi"
 
 
-def test_unknown_dynamic_sensor_still_has_a_generic_icon() -> None:
-    assert icon_for_path("telemetry.pv.0.commState") == "mdi:information-outline"
-    assert icon_for_path("telemetry.unknownReading", "12.5") == "mdi:chart-line"
+def test_communication_and_unknown_fields() -> None:
+    assert FIELD_METADATA["telemetry.pv1.commState"].icon == "mdi:connection"
+    assert field_for("telemetry.pv1.unverifiedStatus") is None

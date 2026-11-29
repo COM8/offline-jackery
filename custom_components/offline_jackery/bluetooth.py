@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from itertools import cycle
 from typing import Any
 
 from bleak import BleakClient
@@ -28,11 +29,17 @@ from .protocol import (
     decrypt_packet,
     parse_response_page,
 )
+from .telemetry import ACCESSORY_ID
 
 LOGGER = logging.getLogger(__name__)
 
 READ_DEVICE = (3011, 106)
 READ_SYSTEM = (3019, 120)
+READ_BATTERY_PACKS = (3014, 110)
+READ_METERS = (3037, 110)
+READ_SMART_PLUGS = (3032, 110)
+READ_WEATHER_PLANS = (3020, 23)
+OPTIONAL_READ_TIMEOUT = 2.0
 SET_EPS = (3022, 107)
 SET_FEED_GRID_LIMIT = (3029, 121)
 SET_FOLLOW_METER = (3044, 121)
@@ -94,13 +101,11 @@ def serial_matches(expected: str, advertised: str | None, name: str | None) -> b
     return bool(wanted and ((advertised and advertised.strip().casefold() == wanted) or (name and wanted in name.casefold())))
 
 
-def merge_dict(target: dict[str, Any], update: dict[str, Any]) -> None:
-    """Recursively merge incremental device updates into the latest snapshot."""
-    for key, value in update.items():
-        if isinstance(value, dict) and isinstance(target.get(key), dict):
-            merge_dict(target[key], value)
-        else:
-            target[key] = value
+def devices_by_serial(records: object) -> dict[str, dict[str, Any]]:
+    """Index child telemetry by its device identifier, independent of report order."""
+    if not isinstance(records, list):
+        return {}
+    return {serial: item for item in records if isinstance(item, dict) and isinstance(serial := item.get("deviceSn"), str) and ACCESSORY_ID.fullmatch(serial)}
 
 
 class SolarVaultClient:
@@ -120,11 +125,12 @@ class SolarVaultClient:
         self._external_disconnect = disconnected_callback
         self._client: BleakClient | None = None
         self._assembler = PageAssembler()
-        self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self._pending: dict[tuple[int, int], asyncio.Future[dict[str, Any]]] = {}
         self._command_lock = asyncio.Lock()
         self._write_characteristic: BleakGATTCharacteristic | None = None
-        self.telemetry: dict[str, Any] = {}
-        self.system: dict[str, Any] = {}
+        self._optional_reads = cycle((READ_BATTERY_PACKS, READ_METERS, READ_SMART_PLUGS, READ_WEATHER_PLANS, READ_OTA_VERSIONS))
+        self._accessories: dict[str, dict[str, Any]] = {}
+        self._weather: list[dict[str, Any]] = []
 
     @property
     def is_connected(self) -> bool:
@@ -171,31 +177,27 @@ class SolarVaultClient:
     def _on_notification(self, _characteristic: BleakGATTCharacteristic, encrypted: bytearray) -> None:
         try:
             page = parse_response_page(decrypt_packet(bytes(encrypted), self._key))
+        except ProtocolError as err:
+            LOGGER.debug("Ignored invalid Jackery notification: %s", err)
+            return
+        future = self._pending.get((page.action_id, page.message_type))
+        if future is None or future.done():
+            return
+        try:
             body = self._assembler.add(page)
-            if body is None:
-                return
-            if page.message_type in {106, 107}:
-                merge_dict(self.telemetry, body)
-            elif page.message_type in {120, 121}:
-                merge_dict(self.system, body)
-            future = self._pending.get(page.action_id)
-            if future is not None and not future.done():
-                future.set_result({"code": page.code, "body": body})
-        except Exception as err:  # noqa: BLE001  # Bleak callbacks must never escape into the loop.
-            if self._pending:
-                for future in self._pending.values():
-                    if not future.done():
-                        future.set_exception(err)
-                LOGGER.warning("Invalid Jackery notification failed command: %s", err)
-            else:
-                LOGGER.debug("Ignored invalid Jackery notification: %s", err)
+        except ProtocolError as err:
+            future.set_exception(err)
+            return
+        if body is not None:
+            future.set_result({"code": page.code, "body": body})
 
     async def _async_command(self, action_id: int, message_type: int, body: dict[str, Any]) -> dict[str, Any]:
         async with self._command_lock:
             if not self.is_connected or self._client is None or self._write_characteristic is None:
                 raise ConnectionError("Jackery device is not connected")
             future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
-            self._pending[action_id] = future
+            command = (action_id, message_type)
+            self._pending[command] = future
             try:
                 for page in build_command_pages(
                     action_id=action_id,
@@ -206,19 +208,49 @@ class SolarVaultClient:
                     await self._client.write_gatt_char(self._write_characteristic, page, response=False)
                 response = await asyncio.wait_for(future, self._timeout)
             finally:
-                self._pending.pop(action_id, None)
+                self._pending.pop(command, None)
+                self._assembler.discard(*command)
             if response["code"] != 0:
                 error_message = f"Jackery rejected action {action_id} with code {response['code']}"
                 raise RuntimeError(error_message)
             return response["body"]
 
-    async def async_read(self) -> dict[str, dict[str, Any]]:
-        """Read all main-device and combined-system properties."""
+    async def async_read(self) -> dict[str, Any]:
+        """Read the main device and system, plus one rotation of optional telemetry."""
         telemetry = await self._async_command(*READ_DEVICE, {})
         system = await self._async_command(*READ_SYSTEM, {})
-        merge_dict(self.telemetry, telemetry)
-        merge_dict(self.system, system)
-        return {"telemetry": self.telemetry, "system": self.system}
+        await self._async_read_optional()
+        return {"telemetry": telemetry, "system": system, "accessories": dict(self._accessories), "weather": self._weather}
+
+    async def _async_read_optional(self) -> None:
+        command = next(self._optional_reads)
+        if command == READ_OTA_VERSIONS and "firmware" in self._accessories:
+            return
+        query = {
+            READ_BATTERY_PACKS: (1, "batteryPacks", "battery"),
+            READ_METERS: (2, "cts", "meter"),
+            READ_SMART_PLUGS: (6, "plugs", "plug"),
+        }.get(command)
+        try:
+            async with asyncio.timeout(OPTIONAL_READ_TIMEOUT):
+                response = await self._async_command(*command, {"devType": query[0]} if query else {})
+        except (TimeoutError, RuntimeError) as err:
+            LOGGER.debug("Optional SolarVault BLE action %s failed: %s", command[0], err)
+            response = {}
+        body = response.get("body", response)
+        if query is not None:
+            _, collection, group = query
+            records = body if isinstance(body, dict) else {}
+            devices = devices_by_serial(records.get(collection))
+            if command == READ_METERS:
+                devices.update(devices_by_serial(records.get("collectors")))
+            self._accessories[group] = devices
+        elif command == READ_OTA_VERSIONS:
+            if versions := devices_by_serial(body):
+                self._accessories["firmware"] = versions
+        else:
+            plans = body.get("storm") if isinstance(body, dict) else None
+            self._weather = [plan for plan in plans if isinstance(plan, dict)] if isinstance(plans, list) else []
 
     async def async_read_ota_versions(self) -> list[dict[str, Any]]:
         """Read the device and module versions used by Jackery's OTA lookup."""

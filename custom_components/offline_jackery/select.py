@@ -76,6 +76,11 @@ class OfflineJackeryMeterSourceSelect(OfflineJackeryEntity, SelectEntity):
                     return label
         return CURRENT_CONFIGURATION
 
+    @property
+    def extra_state_attributes(self) -> dict[str, str]:
+        """Explain the local meter preference."""
+        return {"description": "Selects the local meter bridge to bind over Bluetooth for power following, or leaves meter selection to the SolarVault's existing configuration."}
+
     async def async_select_option(self, option: str) -> None:
         """Apply the selected source and enable meter following."""
         bridges = self._bridges()

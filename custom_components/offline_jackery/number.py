@@ -2,14 +2,16 @@
 
 """Verified writable numeric SolarVault properties."""
 
-from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
+from homeassistant.const import UnitOfPower
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import nested_value
 from .data import OfflineJackeryConfigEntry
 from .entity import OfflineJackeryEntity
+from .telemetry import FIELD_METADATA, numeric_value
 
-UNIT_WATT = "W"
+FEED_IN_LIMIT = "system.maxFeedGrid"
 
 
 async def async_setup_entry(
@@ -25,10 +27,11 @@ class OfflineJackeryFeedGridLimit(OfflineJackeryEntity, NumberEntity):
     """Maximum grid feed-in power accepted by the SolarVault."""
 
     _attr_name = "Grid export limit"
-    _attr_icon = "mdi:transmission-tower-export"
+    _attr_icon = FIELD_METADATA[FEED_IN_LIMIT].icon
+    _attr_device_class = NumberDeviceClass.POWER
     _attr_native_min_value = 0
     _attr_native_step = 10
-    _attr_native_unit_of_measurement = UNIT_WATT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
     _attr_mode = NumberMode.BOX
 
     def __init__(self, coordinator: object) -> None:
@@ -38,14 +41,14 @@ class OfflineJackeryFeedGridLimit(OfflineJackeryEntity, NumberEntity):
     @property
     def native_value(self) -> float | None:
         """Return the confirmed configured ceiling."""
-        value = nested_value(self.coordinator.data, "system.maxFeedGrid")
-        return float(value) if isinstance(value, (int, float)) else None
+        value = numeric_value(nested_value(self.coordinator.data, FEED_IN_LIMIT))
+        return float(value) if value is not None else None
 
     @property
     def native_max_value(self) -> float:
         """Use the maximum output reported by this device."""
-        value = nested_value(self.coordinator.data, "system.maxSysOutPw")
-        return float(value) if isinstance(value, (int, float)) and value > 0 else 0
+        value = numeric_value(nested_value(self.coordinator.data, "system.maxSysOutPw"))
+        return float(value) if value is not None and value > 0 else 0
 
     async def async_set_native_value(self, value: float) -> None:
         """Set a validated feed-in ceiling."""
@@ -53,8 +56,5 @@ class OfflineJackeryFeedGridLimit(OfflineJackeryEntity, NumberEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, str]:
-        """Describe what the grid limit does and does not control."""
-        return {
-            "protocol_field": "system.maxFeedGrid",
-            "description": ("Maximum power allowed to flow from the SolarVault to the public grid. Actual export also depends on solar production, battery state, household load, meter following, and firmware limits."),
-        }
+        """Describe the grid feed-in ceiling."""
+        return {"protocol_field": FEED_IN_LIMIT, "description": FIELD_METADATA[FEED_IN_LIMIT].description}

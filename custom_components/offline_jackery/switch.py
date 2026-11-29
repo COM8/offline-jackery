@@ -13,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .coordinator import nested_value
 from .data import OfflineJackeryConfigEntry
 from .entity import OfflineJackeryEntity
+from .telemetry import FIELD_METADATA, boolean_value
 
 
 async def async_setup_entry(
@@ -55,10 +56,7 @@ class OfflineJackerySwitch(OfflineJackeryEntity, SwitchEntity):
     ) -> None:
         super().__init__(coordinator)
         self._attr_name = name
-        self._attr_icon = {
-            "telemetry.swEps": "mdi:power",
-            "system.isFollowMeterPw": "mdi:transmission-tower",
-        }[path]
+        self._attr_icon = FIELD_METADATA[path].icon
         self._set_unique_id(key)
         self._path = path
         self._setter = setter
@@ -66,8 +64,7 @@ class OfflineJackerySwitch(OfflineJackeryEntity, SwitchEntity):
     @property
     def is_on(self) -> bool | None:
         """Return the latest confirmed switch state."""
-        value = nested_value(self.coordinator.data, self._path)
-        return bool(value) if isinstance(value, (bool, int)) else None
+        return boolean_value(nested_value(self.coordinator.data, self._path))
 
     async def async_turn_on(self, **_kwargs: Any) -> None:
         """Enable the field and refresh device state."""
@@ -80,8 +77,4 @@ class OfflineJackerySwitch(OfflineJackeryEntity, SwitchEntity):
     @property
     def extra_state_attributes(self) -> dict[str, str]:
         """Describe the safety-sensitive writable property."""
-        descriptions = {
-            "telemetry.swEps": ("Turns the SolarVault emergency backup (EPS) output on or off. This can affect connected equipment."),
-            "system.isFollowMeterPw": ("Allows the SolarVault to adjust its output using the configured smart meter."),
-        }
-        return {"protocol_field": self._path, "description": descriptions[self._path]}
+        return {"protocol_field": self._path, "description": FIELD_METADATA[self._path].description}

@@ -51,3 +51,42 @@ def test_3p_binding_selects_aggregate_ct_power(monkeypatch: pytest.MonkeyPatch) 
         108,
         {"smart": [{"deviceSn": "ABC123DEF456", "devType": 3, "subType": 5, "scanName": "HTO907A", "param": 4, "linkType": "", "bindKey": 0x1234}]},
     )
+
+
+def test_optional_ble_reads_stay_separate_from_main_telemetry(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = SolarVaultClient(None, b"")
+
+    async def respond(action_id: int, _message_type: int, body: dict) -> dict:
+        match action_id:
+            case 3011:
+                return {"batSoc": 70}
+            case 3019:
+                return {"soc": 40}
+            case 3014:
+                assert body == {"devType": 1}
+                return {"batteryPacks": [{"deviceSn": "PACK1", "inEgy": 9889}]}
+            case 3037:
+                assert body == {"devType": 2}
+                return {"cts": [{"deviceSn": "CT123", "aPhaseEgy": 26899}], "collectors": [{"deviceSn": "DEEF", "inPw": 14}]}
+            case 3032:
+                assert body == {"devType": 6}
+                raise TimeoutError
+            case 3020:
+                return {"storm": []}
+            case 3006:
+                return {"body": [{"deviceSn": "SV123", "versionId": "DIY-032", "status": 0}]}
+            case _:
+                pytest.fail(f"Unexpected BLE action {action_id}")
+
+    monkeypatch.setattr(client, "_async_command", respond)
+
+    async def exercise() -> None:
+        first, second, third, _, fifth = [await client.async_read() for _ in range(5)]
+        assert first == {"telemetry": {"batSoc": 70}, "system": {"soc": 40}, "accessories": {"battery": {"PACK1": {"deviceSn": "PACK1", "inEgy": 9889}}}, "weather": []}
+        assert second["accessories"]["meter"]["CT123"]["aPhaseEgy"] == 26899
+        assert second["accessories"]["meter"]["DEEF"]["inPw"] == 14
+        assert third["accessories"]["plug"] == {}
+        assert "plug" not in second["accessories"]
+        assert fifth["accessories"]["firmware"]["SV123"]["versionId"] == "DIY-032"
+
+    asyncio.run(exercise())

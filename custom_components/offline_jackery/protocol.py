@@ -150,19 +150,28 @@ class PageAssembler:
     """Reassemble response pages and decode their JSON object."""
 
     def __init__(self) -> None:
-        self._pages: dict[tuple[int, int], dict[int, bytes]] = {}
+        self._pages: dict[tuple[int, int], dict[int, ResponsePage]] = {}
+
+    def discard(self, action_id: int, message_type: int) -> None:
+        """Drop incomplete pages at the end of a request, even on timeout."""
+        self._pages.pop((action_id, message_type), None)
 
     def add(self, page: ResponsePage) -> dict[str, Any] | None:
         key = (page.action_id, page.message_type)
         pages = self._pages.setdefault(key, {})
-        pages[page.page_number] = page.body
+        first = next(iter(pages.values()), page)
+        previous = pages.get(page.page_number, page)
+        if (first.page_count, first.code) != (page.page_count, page.code) or previous != page:
+            self.discard(*key)
+            raise ProtocolError("Conflicting Jackery response pages")
+        pages[page.page_number] = page
         if len(pages) < page.page_count or not all(index in pages for index in range(1, page.page_count + 1)):
             return None
-        raw = b"".join(pages[index] for index in range(1, page.page_count + 1))
-        self._pages.pop(key, None)
+        raw = b"".join(pages[index].body for index in range(1, page.page_count + 1))
+        self.discard(*key)
         try:
             value = json.loads(raw.decode()) if raw else {}
-        except (UnicodeDecodeError, json.JSONDecodeError) as err:
+        except (ValueError, RecursionError) as err:
             raise ProtocolError("Response body is not valid JSON") from err
         if key == READ_OTA_VERSIONS and isinstance(value, list):
             return {"body": value}

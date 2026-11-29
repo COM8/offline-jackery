@@ -73,7 +73,16 @@ def test_ota_version_response_accepts_array_body() -> None:
 
 def test_incomplete_pages_are_discarded_before_reusing_a_command() -> None:
     assembler = PageAssembler()
-    assert assembler.add(ResponsePage(2, 2, 3019, 120, 0, b'1}')) is None
+    assert assembler.add(ResponsePage(2, 2, 3019, 120, 0, b"1}")) is None
     assembler.discard(3019, 120)
     assert assembler.add(ResponsePage(1, 2, 3019, 120, 0, b'{"power":')) is None
-    assert assembler.add(ResponsePage(2, 2, 3019, 120, 0, b'2}')) == {"power": 2}
+    assert assembler.add(ResponsePage(2, 2, 3019, 120, 0, b"2}")) == {"power": 2}
+
+
+def test_conflicting_duplicate_response_page_is_rejected() -> None:
+    assembler = PageAssembler()
+    assert assembler.add(ResponsePage(1, 2, 3019, 120, 0, b'{"power":')) is None
+    with pytest.raises(ProtocolError, match="Conflicting"):
+        assembler.add(ResponsePage(1, 2, 3019, 120, 0, b'{"bogus":'))
+
+    assert assembler.add(ResponsePage(1, 1, 3019, 120, 0, b'{"power":2}')) == {"power": 2}

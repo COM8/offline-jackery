@@ -142,10 +142,10 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_menu(
             step_id="user",
             menu_options={
+                "homey_bridge": "Homey Energy Dongle bridge",
                 "jackery": "Jackery SolarVault",
                 "shelly_bridge": "Local Shelly Pro 3EM <-> HomeWizard P1 bridge",
-                "jackery_3p_bridge": "Experimental Jackery Smart Meter 3P bridge",
-                "homey_bridge": "Homey Energy Dongle bridge",
+                "jackery_3p_bridge": "Jackery Smart Meter 3P bridge",
             },
         )
 
