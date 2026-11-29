@@ -69,3 +69,11 @@ def test_page_assembler_out_of_order() -> None:
 def test_ota_version_response_accepts_array_body() -> None:
     page = ResponsePage(1, 1, 3006, 100, 0, b'[{"deviceSn":"SV123","status":0}]')
     assert PageAssembler().add(page) == {"body": [{"deviceSn": "SV123", "status": 0}]}
+
+
+def test_incomplete_pages_are_discarded_before_reusing_a_command() -> None:
+    assembler = PageAssembler()
+    assert assembler.add(ResponsePage(2, 2, 3019, 120, 0, b'1}')) is None
+    assembler.discard(3019, 120)
+    assert assembler.add(ResponsePage(1, 2, 3019, 120, 0, b'{"power":')) is None
+    assert assembler.add(ResponsePage(2, 2, 3019, 120, 0, b'2}')) == {"power": 2}

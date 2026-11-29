@@ -70,3 +70,21 @@ def test_cell_temperature_is_converted_from_tenths_of_a_degree() -> None:
     assert native_sensor_value("telemetry.cellTemp", 300) == 30
     assert native_sensor_value("telemetry.cellTemp", "305") == 30.5
     assert native_sensor_value("telemetry.someOtherTemp", 300) == 300
+
+
+def test_verified_energy_counts_are_ten_watt_hours() -> None:
+    assert native_sensor_value("system.pvEgy", 35811) == 358110
+    assert native_sensor_value("telemetry.pv1Egy", "17228") == 172280
+    assert native_sensor_value("accessories.meter.ABCD.aPhaseEgy", 26899) == 268990
+
+
+def test_on_grid_state_is_an_enum_and_shutdown_delay_is_seconds() -> None:
+    assert native_sensor_value("system.ongridStat", 1) == "connected"
+    assert native_sensor_value("system.ongridStat", 99) == "unknown"
+    assert sensor_type_for("system.offGridTime", 120) == (SensorDeviceClass.DURATION, "s", None)
+
+
+def test_text_identifiers_and_invalid_measurements() -> None:
+    assert native_sensor_value("telemetry.wname", "001234") == "001234"
+    assert native_sensor_value("telemetry.pvPw", "missing") is None
+    assert native_sensor_value("telemetry.pvPw", float("nan")) is None

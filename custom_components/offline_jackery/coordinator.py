@@ -19,11 +19,16 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .bluetooth import SolarVaultClient
 from .const import (
     CONF_SELECTED_BRIDGE_IS_3P,
+    CONF_SELECTED_BRIDGE_PROTOCOL,
     CONF_SELECTED_BRIDGE_SERIAL,
     DOMAIN,
     LOGGER,
     MAX_RETRY_INTERVAL_SECONDS,
+    PROTOCOL_HOMEWIZARD_P1,
+    PROTOCOL_HOMEY,
+    PROTOCOL_JACKERY_3P,
     UPDATE_INTERVAL_SECONDS,
+    selected_bridge_protocol,
 )
 from .protocol import ProtocolError, decode_bluetooth_key
 
@@ -219,13 +224,24 @@ class OfflineJackeryDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]])
         await asyncio.sleep(0.2)
         await self.async_force_refresh()
 
-    async def async_select_meter_bridge(self, serial: str | None, *, bind_key: str | None = None) -> None:
+    async def async_select_meter_bridge(
+        self,
+        serial: str | None,
+        *,
+        protocol: str | None = None,
+        bind_key: str | None = None,
+    ) -> None:
         """Select a local bridge or return to the device's other meter setup."""
+        if protocol is None:
+            protocol = PROTOCOL_JACKERY_3P if bind_key is not None else PROTOCOL_HOMEWIZARD_P1
+        if protocol == PROTOCOL_JACKERY_3P and bind_key is None:
+            message = "A Smart Meter 3P selection requires its bind key"
+            raise ValueError(message)
         async with self._meter_selection_lock:
-            previous = self.config_entry.options.get(CONF_SELECTED_BRIDGE_SERIAL)
-            previous_is_3p = self.config_entry.options.get(CONF_SELECTED_BRIDGE_IS_3P, False)
-            is_3p = bind_key is not None
-            if (previous, previous_is_3p) == (serial, is_3p):
+            options = self.config_entry.options
+            previous = options.get(CONF_SELECTED_BRIDGE_SERIAL)
+            previous_protocol = selected_bridge_protocol(options)
+            if (previous, previous_protocol) == (serial, protocol):
                 await self.async_set_follow_meter(True)
                 return
             if not self.connected:
@@ -235,27 +251,34 @@ class OfflineJackeryDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]])
                 raise ConnectionError("Jackery device is unavailable")
 
             if previous:
-                unbind = client.async_unbind_local_3p_meter if previous_is_3p else client.async_unbind_local_p1_meter
+                unbind = {
+                    PROTOCOL_HOMEWIZARD_P1: client.async_unbind_local_p1_meter,
+                    PROTOCOL_HOMEY: client.async_unbind_local_homey_meter,
+                    PROTOCOL_JACKERY_3P: client.async_unbind_local_3p_meter,
+                }[previous_protocol]
                 await unbind(previous)
                 self._store_selected_bridge(None)
             if serial:
-                if bind_key is None:
-                    await client.async_bind_local_p1_meter(serial)
-                else:
+                if protocol == PROTOCOL_HOMEY:
+                    await client.async_bind_local_homey_meter(serial)
+                elif bind_key is not None:
                     await client.async_bind_local_3p_meter(serial, bind_key)
-                self._store_selected_bridge(serial, is_3p=is_3p)
+                else:
+                    await client.async_bind_local_p1_meter(serial)
+                self._store_selected_bridge(serial, protocol=protocol)
             await client.async_set_follow_meter(True)
             await asyncio.sleep(0.2)
             await self.async_force_refresh()
 
-    def _store_selected_bridge(self, serial: str | None, *, is_3p: bool = False) -> None:
+    def _store_selected_bridge(self, serial: str | None, *, protocol: str = PROTOCOL_HOMEWIZARD_P1) -> None:
         """Persist the local bridge that this integration bound."""
         self.hass.config_entries.async_update_entry(
             self.config_entry,
             options={
                 **self.config_entry.options,
                 CONF_SELECTED_BRIDGE_SERIAL: serial,
-                CONF_SELECTED_BRIDGE_IS_3P: is_3p,
+                CONF_SELECTED_BRIDGE_IS_3P: protocol == PROTOCOL_JACKERY_3P,
+                CONF_SELECTED_BRIDGE_PROTOCOL: protocol,
             },
         )
 

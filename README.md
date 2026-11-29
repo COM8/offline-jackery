@@ -1,6 +1,6 @@
 # Offline Jackery
 
-Do you also want to be able to run your Jackery battery completely offline without any dependance on any cloud that could go down?
+Do you also want to be able to run your Jackery battery completely offline without any dependence on any cloud that could go down?
 
 Well, then this Home Assistant integration is just for you!
 Jackery cloud access is used during initial setup to obtain the device-specific Bluetooth key and when you explicitly request firmware download URLs; normal device operation is completely local.
@@ -67,14 +67,27 @@ If Jackery reports a different target version and the cloud lookup yields no URL
 
 The credentials and session token are used only for this call and are not stored by the integration. Use the action interactively rather than saving a password in an automation. If the device has no offered update, the `urls` field may be empty.
 
+The following is an example response for an update from `1.5` to `1.6`:
+```yaml
+device_sn: HOXXXXXXXXXXXX
+current_version: '1.5'
+target_version: 1.6.0
+update_status: 0
+urls:
+  DIY: https://s3.ap-southeast-1.amazonaws.com/ht-sg-iotpro/20261020/11/d60360769144deba8da8e7a5fd45d634.mhbin
+  PCSAC: https://s3.ap-southeast-1.amazonaws.com/ht-sg-iotpro/20261109/11/55541962872a61b64407e576f7b63bf6.hbin
+  PCSDC: https://s3.ap-southeast-1.amazonaws.com/ht-sg-iotpro/20261109/11/45fab7130ff51da3380ca238ff99491c.hbin
+```
+
+
 ## Local Shelly Pro 3EM <-> HomeWizard P1 Meter Bridge
 
 You can add a Shelly Pro 3EM <-> HomeWizard P1 Meter bridge from the same integration:
 
 1. In Home Assistant go to `Settings` -> `Devices & services` -> `Offline Jackery` -> `Add device` and choose `Local Shelly Pro 3EM <-> HomeWizard P1 Meter bridge`.
 2. Enter the Shelly's local address and the Home Assistant host's LAN IPv4 address. The latter must be reachable by your Jackery device.
-3. Keep the generated virtual meter serial and use HTTP port **80**. HomeWizard API v1 defines port 80; a non-standard port may be discovered by the Jackery app but subsequently reported offline by your Jackery device.
-4. Once added open your Jackery app and add your fake `HomeWizard P1 Meter` there. (I know! It looks like this is possible via Bluetooth without the app but I was not yet able to get it working.)
+3. Keep the generated virtual meter serial. SolarVault connects to TCP port **80** on the advertised IPv4 address. Use port 80 for the listener or forward that port to your configured listener.
+4. On the SolarVault device page in Home Assistant, choose the P1 bridge from **Smart-meter source**. This binds the meter over the integration's Bluetooth connection. You can also add the HomeWizard P1 Meter through the Jackery app.
 
 |     |     |
 | --- | --- |
@@ -87,11 +100,21 @@ You can add a Shelly Pro 3EM <-> HomeWizard P1 Meter bridge from the same integr
 
 Each entry polls only the Shelly's local Gen2 RPC API, serves HomeWizard API v1 over HTTP, and advertises `_hwenergy._tcp.local.` with the complete HomeWizard TXT metadata. No Shelly or Jackery cloud is involved after initial setup. If the Shelly uses authentication, its password is stored in Home Assistant's config-entry storage. Keep Home Assistant, the Shelly, and SolarVault on the same trusted LAN/VLAN; this emulated HomeWizard endpoint is intentionally unauthenticated.
 
-### Experimental Jackery Smart Meter 3P discovery mock
+### Experimental Jackery Smart Meter 3P bridge
 
-The separate **Jackery Smart Meter 3P discovery mock** choice advertises a provisional `_jackery_power._tcp.local.` identity backed by a Shelly Pro 3EM. Automated tests cover the advertisement and its withdrawal; two-host LAN resolution remains untested. App recognition, SolarVault binding, and live 3P readings remain unverified. The reserved `/api/measurement` path returns HTTP 503 while its response format awaits a sanitized capture from a real 3P.
+Choose **Experimental Jackery Smart Meter 3P bridge** when adding a device, enter the Shelly address and the Home Assistant host's LAN IPv4 address, and keep port **80**. Use a stable virtual serial of 6–15 letters or digits and a generated hexadecimal bind key. The key is advertised on the LAN as part of the service name.
 
-To try LAN discovery, enter the Shelly's local address, the Home Assistant host's reachable LAN IPv4 address, a virtual serial, a hexadecimal bind key no greater than `7FFFFFFF`, and port 80. The app parses the key as a signed 32-bit integer; larger keys can crash its discovery scan. Existing discovery-only entries with oversized keys receive a new provisional key during migration. The bind key is advertised on the LAN; generate a new value and never reuse an account or physical device secret. Browse `_jackery_power._tcp.local.` from another host and check service resolution separately from whether the Jackery app lists the mock. The app may require the serial to pass its `device/accessories/exists` cloud lookup. Home Assistant diagnostics report **discovery only** even when Shelly readings are fresh. The 3P entry stays out of the P1 smart-meter source selector and P1 Bluetooth bind service.
+On the SolarVault device page, choose the 3P bridge from **Smart-meter source** to bind locally over Bluetooth and use the sum of all three phases. The Android app's accessory list separately depends on Jackery's cloud recognizing the serial and bind key. Existing 3P mock entries with valid serials use the new routes after reloading. A serial longer than 15 characters needs to be replaced by creating a new bridge entry because the firmware cannot read it from the TXT record.
+
+Both bridges can share the same listener. To check them from another LAN host, request `/api/v1/data` for HomeWizard or `/device_info` followed by `/api/measurement` for 3P. Both measurement routes return HTTP 503 when Shelly data is unavailable or stale. Verify the import/export sign against a known load before relying on power following. The 3P bridge provides phase and total active power, phase voltages, and phase currents. Live operation of the 3P implementation remains to be verified with a SolarVault.
+
+### Homey Energy Dongle bridge
+
+1. In **Offline Jackery**, choose **Add device → Homey Energy Dongle bridge**.
+2. Enter the Shelly Pro 3EM address and the Home Assistant host’s LAN IPv4 address. Keep the generated four-character dongle ID. The default WebSocket port is **80**.
+3. On the SolarVault device page, choose the Homey bridge under **Smart-meter source** to bind it over Bluetooth.
+
+The bridge reads the Shelly every **500 ms** when it can respond within that interval and pushes each successful reading as a DSMR telegram over `ws://<home-assistant-ip>:<port>/ws`. The meter path works offline and can share the listener with the P1 and 3P bridges. A connected client can check the stream from another host on the LAN. The SolarVault’s actual output response time still needs to be measured on hardware. [Homey Local API](https://support.homey.app/hc/en-us/articles/18985951863452-Homey-Energy-Dongle-Local-API)
 
 ## Operation
 
@@ -133,8 +156,20 @@ pytest
 
 ## Reverse Engineering
 
+This project started out by reverse engineering the Jackery Android app. But for further features it relies on firmware update revere engineering.
+
+### Android App
+
+This section details how to get started with revere engineering the Android App <-> SolarVault 3 Pro communication and interaction.
+
 1. Download the [`Jackery`](https://play.google.com/store/apps/details?id=com.hbxn.jackery) app from the Google Play Store. For this, you can use, for example [APK Pure](https://apkpure.com/de/jackery/com.hbxn.jackery).
-2. Once downloaded unzip the downlaoded file.
+2. Once downloaded unzip the downloaded file.
 3. Once you have the APK, you can also use [JADX](https://github.com/skylot/jadx). Most of the code is written in Java/Kotlin, which will not be able to be decompiled from Java byte code nicely.
 
-Once decompiled use your favourite (local) LLM and tell it to make sense out of all this (partially) obfuscated Java code.
+Once decompiled use your favorite (local) LLM and tell it to make sense out of all this (partially) obfuscated Java code.
+
+### Update Binary
+
+1. Wait until the Jackery app offers a firmware update for your SolarVault 3 Pro. Before installing it, run **Offline Jackery: Show firmware download URLs** in Home Assistant under **Developer Tools → Actions**. [Action setup](#show-firmware-download-urls)
+2. Download the files listed under `urls` and keep their original names. Extract the `.mhbin` and `.hbin` payloads with `firmware/work/unpack.py`. [Extraction instructions](firmware/work/README.md#reproduce-the-extraction)
+3. Use your favorite LLM with [REA](https://github.com/morluto/rea) to start the analysis. 

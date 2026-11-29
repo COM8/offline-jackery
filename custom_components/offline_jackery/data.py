@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
     from .bridge import ShellySolarVaultBridge
     from .coordinator import OfflineJackeryDataUpdateCoordinator
+    from .homey import HomeyEnergyDongleBridge
     from .jackery_3p import Jackery3PDiscoveryBridge
 
 type OfflineJackeryConfigEntry = ConfigEntry[OfflineJackeryData]
@@ -28,4 +29,4 @@ class OfflineJackeryData:
 class ShellyBridgeData:
     """Runtime resources owned by a bridge config entry."""
 
-    bridge: ShellySolarVaultBridge | Jackery3PDiscoveryBridge
+    bridge: ShellySolarVaultBridge | Jackery3PDiscoveryBridge | HomeyEnergyDongleBridge

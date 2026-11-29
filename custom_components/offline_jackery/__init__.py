@@ -45,13 +45,12 @@ from .config_flow import (
     CONF_SHELLY_USERNAME,
     ENTRY_TYPE_BRIDGE,
     ENTRY_VERSION,
-    PROTOCOL_HOMEWIZARD_P1,
-    PROTOCOL_JACKERY_3P,
     REGION_CODE_LENGTH,
 )
-from .const import DOMAIN, LOGGER
+from .const import DOMAIN, LOGGER, PROTOCOL_HOMEWIZARD_P1, PROTOCOL_HOMEY, PROTOCOL_JACKERY_3P
 from .coordinator import OfflineJackeryDataUpdateCoordinator
 from .data import OfflineJackeryConfigEntry, OfflineJackeryData, ShellyBridgeData
+from .homey import HomeyEnergyDongleBridge
 from .jackery_3p import Jackery3PDiscoveryBridge, normalize_bind_key
 
 PLATFORMS = [
@@ -188,6 +187,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: OfflineJackeryConfigEntr
                 bridge = Jackery3PDiscoveryBridge(**common, bind_key=entry.data[CONF_3P_BIND_KEY])
             elif protocol == PROTOCOL_HOMEWIZARD_P1:
                 bridge = ShellySolarVaultBridge(**common)
+            elif protocol == PROTOCOL_HOMEY:
+                bridge = HomeyEnergyDongleBridge(**common)
             else:
                 message = f"Unknown bridge protocol: {protocol}"
                 raise ConfigEntryError(message)

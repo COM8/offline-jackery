@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 
 from .shelly_reader import BridgeError
 
-type Handler = Callable[[web.Request], Awaitable[web.Response]]
+type Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 REGISTRY_KEY = "offline_jackery_bridge_listeners"
 
 
@@ -49,7 +49,7 @@ class BridgeListener:
                 await self.runner.cleanup()
                 self.runner = None
 
-    async def _dispatch(self, request: web.Request) -> web.Response:
+    async def _dispatch(self, request: web.Request) -> web.StreamResponse:
         claim = self.routes.get((request.method, request.path))
         if claim is None:
             raise web.HTTPNotFound

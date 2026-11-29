@@ -15,6 +15,7 @@ from bleak.backends.device import BLEDevice
 from bleak_retry_connector import establish_connection
 
 from .bridge import normalize_serial
+from .homey import normalize_homey_serial
 from .jackery_3p import normalize_3p_serial, normalize_bind_key
 from .protocol import (
     JACKERY_SERVICE_UUID,
@@ -243,6 +244,17 @@ class SolarVaultClient:
         """Bind a locally advertised HomeWizard-compatible meter."""
         await self._async_bind_local_meter(normalize_serial(serial), device_type=4, subtype=5, name="p1meter", phase=0, bind_key=0)
 
+    async def async_bind_local_homey_meter(self, serial: str) -> None:
+        """Bind an Energy Dongle using its four-character discovery ID."""
+        await self._async_bind_local_meter(
+            normalize_homey_serial(serial),
+            device_type=4,
+            subtype=3,
+            name="homey_energy_dongle",
+            phase=0,
+            bind_key=0,
+        )
+
     async def async_bind_local_3p_meter(self, serial: str, bind_key: str) -> None:
         """Bind a CT meter using aggregate power from all three phases."""
         await self._async_bind_local_meter(
@@ -270,6 +282,10 @@ class SolarVaultClient:
     async def async_unbind_local_p1_meter(self, serial: str) -> None:
         """Unbind one local HomeWizard-compatible meter by serial."""
         await self._async_command(*UNBIND_SMART_METER, {"deviceSn": normalize_serial(serial)})
+
+    async def async_unbind_local_homey_meter(self, serial: str) -> None:
+        """Unbind a Homey dongle by its discovery ID."""
+        await self._async_command(*UNBIND_SMART_METER, {"deviceSn": normalize_homey_serial(serial)})
 
     async def async_unbind_local_3p_meter(self, serial: str) -> None:
         """Unbind one local CT meter by serial."""

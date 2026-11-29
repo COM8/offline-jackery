@@ -32,7 +32,8 @@ from .bridge import (
     normalize_serial,
 )
 from .bridge_listener import listener_for
-from .const import DOMAIN, LOGGER
+from .const import DOMAIN, LOGGER, PROTOCOL_HOMEWIZARD_P1, PROTOCOL_HOMEY, PROTOCOL_JACKERY_3P
+from .homey import HomeyEnergyDongleBridge, homey_telegram, normalize_homey_serial
 from .jackery_3p import Jackery3PDiscoveryBridge, normalize_3p_serial, normalize_bind_key
 from .protocol import ProtocolError, decode_bluetooth_key
 
@@ -56,9 +57,22 @@ CONF_SHELLY_USERNAME = "shelly_username"
 CONF_SHELLY_PASSWORD = "shelly_password"  # noqa: S105
 CONF_INVERT_POWER = "invert_power"
 CONF_BRIDGE_PROTOCOL = "bridge_protocol"
-PROTOCOL_HOMEWIZARD_P1 = "homewizard_p1"
-PROTOCOL_JACKERY_3P = "jackery_3p"
 CONF_3P_BIND_KEY = "jackery_3p_bind_key"
+BRIDGE_LABELS = {
+    PROTOCOL_HOMEWIZARD_P1: "Shelly Pro 3EM <-> HomeWizard P1 bridge",
+    PROTOCOL_JACKERY_3P: "Jackery Smart Meter 3P bridge",
+    PROTOCOL_HOMEY: "Homey Energy Dongle bridge",
+}
+BRIDGE_STEP_IDS = {
+    PROTOCOL_HOMEWIZARD_P1: "shelly_bridge",
+    PROTOCOL_JACKERY_3P: "jackery_3p_bridge",
+    PROTOCOL_HOMEY: "homey_bridge",
+}
+BRIDGE_NORMALIZERS = {
+    PROTOCOL_HOMEWIZARD_P1: normalize_serial,
+    PROTOCOL_JACKERY_3P: normalize_3p_serial,
+    PROTOCOL_HOMEY: normalize_homey_serial,
+}
 ENTRY_VERSION = 3
 REGION_CODE_LENGTH = 2
 BRIDGE_PORT_MINIMUM = 1
@@ -99,6 +113,17 @@ async def _ensure_bridge_listener_available(hass: Any, port: int) -> None:
         raise BridgeConfigError("listener_unavailable")
 
 
+async def _validate_bridge_reading(protocol: str, common: dict, bind_key: str) -> None:
+    if protocol == PROTOCOL_JACKERY_3P:
+        await Jackery3PDiscoveryBridge(**common, bind_key=bind_key).async_read_shelly()
+    elif protocol == PROTOCOL_HOMEY:
+        reading = await HomeyEnergyDongleBridge(**common).async_read_shelly()
+        homey_telegram(reading, invert_power=common["invert_power"])
+    else:
+        reading = await ShellySolarVaultBridge(**common).async_read_shelly()
+        homewizard_measurement(reading, invert_power=common["invert_power"])
+
+
 class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     """Guide account login, system choice, discovery, and validation."""
 
@@ -116,7 +141,12 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         del user_input
         return self.async_show_menu(
             step_id="user",
-            menu_options={"jackery": "Jackery SolarVault", "shelly_bridge": "Local Shelly Pro 3EM <-> HomeWizard P1 bridge", "jackery_3p_bridge": "Experimental Jackery Smart Meter 3P bridge"},
+            menu_options={
+                "jackery": "Jackery SolarVault",
+                "shelly_bridge": "Local Shelly Pro 3EM <-> HomeWizard P1 bridge",
+                "jackery_3p_bridge": "Experimental Jackery Smart Meter 3P bridge",
+                "homey_bridge": "Homey Energy Dongle bridge",
+            },
         )
 
     async def async_step_jackery(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
@@ -177,14 +207,18 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         """Configure a local Smart Meter 3P bridge."""
         return await self._async_step_bridge(PROTOCOL_JACKERY_3P, user_input)
 
+    async def async_step_homey_bridge(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Configure the local WebSocket meter bridge."""
+        return await self._async_step_bridge(PROTOCOL_HOMEY, user_input)
+
     async def _async_step_bridge(self, protocol: str, user_input: dict[str, Any] | None) -> config_entries.ConfigFlowResult:  # noqa: PLR0912
         errors: dict[str, str] = {}
-        suggested_serial = secrets.token_hex(6).upper()
+        suggested_serial = secrets.token_hex(2 if protocol == PROTOCOL_HOMEY else 6).upper()
         is_3p = protocol == PROTOCOL_JACKERY_3P
         if user_input is not None:
             try:
                 try:
-                    serial = normalize_3p_serial(user_input[CONF_BRIDGE_SERIAL]) if is_3p else normalize_serial(user_input[CONF_BRIDGE_SERIAL])
+                    serial = BRIDGE_NORMALIZERS[protocol](user_input[CONF_BRIDGE_SERIAL])
                 except ValueError as err:
                     raise BridgeConfigError("invalid_identity") from err
                 try:
@@ -210,10 +244,7 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     "password": (user_input.get(CONF_SHELLY_PASSWORD, "") if user_input[CONF_SHELLY_AUTH] else ""),
                     "invert_power": user_input.get(CONF_INVERT_POWER, False),
                 }
-                bridge = Jackery3PDiscoveryBridge(**common, bind_key=bind_key) if is_3p else ShellySolarVaultBridge(**common)
-                reading = await bridge.async_read_shelly()
-                if not is_3p:
-                    homewizard_measurement(reading, invert_power=common["invert_power"])
+                await _validate_bridge_reading(protocol, common, bind_key)
                 await _ensure_bridge_listener_available(self.hass, port)
             except BridgeConfigError as err:
                 errors["base"] = str(err)
@@ -238,7 +269,7 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     )
                     if is_3p:
                         data[CONF_3P_BIND_KEY] = bind_key
-                    label = "Jackery Smart Meter 3P bridge" if is_3p else "Shelly Pro 3EM <-> HomeWizard P1 bridge"
+                    label = BRIDGE_LABELS[protocol]
                     return self.async_create_entry(title=f"{label} {serial[-6:]}", data=data)
 
         fields: dict = {
@@ -254,7 +285,7 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         if is_3p:
             fields[vol.Required(CONF_3P_BIND_KEY, default=f"{secrets.randbelow(0x80000000):08X}")] = selector.TextSelector()
         return self.async_show_form(
-            step_id="jackery_3p_bridge" if is_3p else "shelly_bridge",
+            step_id=BRIDGE_STEP_IDS[protocol],
             data_schema=vol.Schema(fields),
             errors=errors,
             description_placeholders={"local_url": "http://shellypro3em.local"},

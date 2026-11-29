@@ -15,9 +15,8 @@ from .config_flow import (
     CONF_BRIDGE_SERIAL,
     CONF_ENTRY_TYPE,
     ENTRY_TYPE_BRIDGE,
-    PROTOCOL_JACKERY_3P,
 )
-from .const import CONF_SELECTED_BRIDGE_IS_3P, CONF_SELECTED_BRIDGE_SERIAL, DOMAIN
+from .const import CONF_SELECTED_BRIDGE_SERIAL, DOMAIN, PROTOCOL_HOMEWIZARD_P1, PROTOCOL_JACKERY_3P, selected_bridge_protocol
 from .coordinator import OfflineJackeryDataUpdateCoordinator
 from .data import OfflineJackeryConfigEntry
 from .entity import OfflineJackeryEntity
@@ -71,9 +70,9 @@ class OfflineJackeryMeterSourceSelect(OfflineJackeryEntity, SelectEntity):
         options = self.coordinator.config_entry.options
         selected = options.get(CONF_SELECTED_BRIDGE_SERIAL)
         if selected:
+            protocol = selected_bridge_protocol(options)
             for label, entry in self._bridges().items():
-                is_3p = entry.data.get(CONF_BRIDGE_PROTOCOL) == PROTOCOL_JACKERY_3P
-                if entry.data[CONF_BRIDGE_SERIAL] == selected and is_3p == options.get(CONF_SELECTED_BRIDGE_IS_3P, False):
+                if entry.data[CONF_BRIDGE_SERIAL] == selected and entry.data.get(CONF_BRIDGE_PROTOCOL, PROTOCOL_HOMEWIZARD_P1) == protocol:
                     return label
         return CURRENT_CONFIGURATION
 
@@ -87,5 +86,6 @@ class OfflineJackeryMeterSourceSelect(OfflineJackeryEntity, SelectEntity):
         if entry is None:
             await self.coordinator.async_select_meter_bridge(None)
         else:
-            bind_key = entry.data[CONF_3P_BIND_KEY] if entry.data.get(CONF_BRIDGE_PROTOCOL) == PROTOCOL_JACKERY_3P else None
-            await self.coordinator.async_select_meter_bridge(entry.data[CONF_BRIDGE_SERIAL], bind_key=bind_key)
+            protocol = entry.data.get(CONF_BRIDGE_PROTOCOL, PROTOCOL_HOMEWIZARD_P1)
+            bind_key = entry.data[CONF_3P_BIND_KEY] if protocol == PROTOCOL_JACKERY_3P else None
+            await self.coordinator.async_select_meter_bridge(entry.data[CONF_BRIDGE_SERIAL], protocol=protocol, bind_key=bind_key)

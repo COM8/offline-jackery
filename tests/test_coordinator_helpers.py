@@ -3,10 +3,11 @@
 """Pure tests for reconnect scheduling and telemetry flattening."""
 
 import asyncio
+from functools import partial
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, call
+from unittest.mock import AsyncMock, call
 
-from custom_components.offline_jackery.const import CONF_SELECTED_BRIDGE_IS_3P, CONF_SELECTED_BRIDGE_SERIAL
+from custom_components.offline_jackery.const import CONF_SELECTED_BRIDGE_IS_3P, CONF_SELECTED_BRIDGE_SERIAL, PROTOCOL_HOMEY
 from custom_components.offline_jackery.coordinator import (
     ExponentialBackoff,
     OfflineJackeryDataUpdateCoordinator,
@@ -34,27 +35,32 @@ def test_switching_meter_protocol_unbinds_the_previously_selected_bridge() -> No
     async def exercise() -> None:
         serial = "AABBCCDDEEFF"
         client = AsyncMock()
-        entry = SimpleNamespace(options={CONF_SELECTED_BRIDGE_SERIAL: serial})
+        entry = SimpleNamespace(options={CONF_SELECTED_BRIDGE_SERIAL: serial, CONF_SELECTED_BRIDGE_IS_3P: True})
 
-        def store(selected: str | None, *, is_3p: bool = False) -> None:
-            entry.options.update({CONF_SELECTED_BRIDGE_SERIAL: selected, CONF_SELECTED_BRIDGE_IS_3P: is_3p})
+        def update_entry(_entry: object, *, options: dict) -> None:
+            entry.options = options
 
         coordinator = SimpleNamespace(
             config_entry=entry,
+            hass=SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=update_entry)),
             connected=True,
             _client=client,
             _meter_selection_lock=asyncio.Lock(),
-            _store_selected_bridge=Mock(side_effect=store),
             async_force_refresh=AsyncMock(),
         )
+        coordinator._store_selected_bridge = partial(OfflineJackeryDataUpdateCoordinator._store_selected_bridge, coordinator)  # noqa: SLF001
         select = OfflineJackeryDataUpdateCoordinator.async_select_meter_bridge
-        await select(coordinator, serial, bind_key="00001234")
+        await select(coordinator, "DEEF", protocol=PROTOCOL_HOMEY)
+        await select(coordinator, serial)
         await select(coordinator, None)
         assert client.mock_calls == [
-            call.async_unbind_local_p1_meter(serial),
-            call.async_bind_local_3p_meter(serial, "00001234"),
-            call.async_set_follow_meter(True),
             call.async_unbind_local_3p_meter(serial),
+            call.async_bind_local_homey_meter("DEEF"),
+            call.async_set_follow_meter(True),
+            call.async_unbind_local_homey_meter("DEEF"),
+            call.async_bind_local_p1_meter(serial),
+            call.async_set_follow_meter(True),
+            call.async_unbind_local_p1_meter(serial),
             call.async_set_follow_meter(True),
         ]
         assert entry.options[CONF_SELECTED_BRIDGE_SERIAL] is None
