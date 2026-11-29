@@ -28,6 +28,48 @@
         }
       },
       "jackery": {
+        "title": "Connect a SolarVault",
+        "description": "Try automatic Bluetooth setup first. It works offline. You can also sign in to Jackery to retrieve the key or enter one you already have.",
+        "menu_options": {
+          "auto_bluetooth": "Try automatic Bluetooth setup (recommended)",
+          "jackery_login": "Sign in to Jackery to retrieve the key",
+          "local_key": "Enter an existing Bluetooth key"
+        }
+      },
+      "auto_bluetooth": {
+        "title": "Automatic Bluetooth setup unavailable",
+        "description": "Home Assistant couldn't calculate a key for a nearby SolarVault that hasn't been added yet. Sign in to Jackery to retrieve the key, or wake the SolarVault, move it closer to your Bluetooth adapter or proxy, and scan again.",
+        "menu_options": {
+          "auto_bluetooth": "Scan again",
+          "jackery_login": "Sign in to Jackery to retrieve the key",
+          "local_key": "Enter an existing Bluetooth key"
+        }
+      },
+      "auto_bluetooth_device": {
+        "title": "Choose a SolarVault",
+        "description": "Select your SolarVault by serial number. Home Assistant will try its calculated Bluetooth key.",
+        "data": {
+          "address": "SolarVault"
+        }
+      },
+      "local_key": {
+        "title": "Connect using a Bluetooth key",
+        "description": "Select the detected serial number or enter it manually, then enter the existing key for that SolarVault. Home Assistant verifies the key over Bluetooth.",
+        "data": {
+          "serial_number": "SolarVault serial number",
+          "bluetooth_key": "Bluetooth key (Base64)",
+          "system_name": "Name in Home Assistant"
+        }
+      },
+      "local_key_invalid": {
+        "title": "The Bluetooth key could not be read",
+        "description": "Check that you copied the complete Base64 key. You can enter it again or sign in to Jackery to retrieve it.",
+        "menu_options": {
+          "local_key": "Enter the key again",
+          "jackery_login": "Sign in to Jackery to retrieve the key"
+        }
+      },
+      "jackery_login": {
         "title": "Sign in to Jackery",
         "description": "Your credentials are used only to retrieve the Bluetooth key and are not stored. Email accounts require the two-letter region selected in the Jackery app.",
         "data": {
@@ -105,7 +147,7 @@
       },
       "bluetooth": {
         "title": "Choose the matching Bluetooth device",
-        "description": "Only Jackery advertisements matching serial **{serial}** are selectable.\n\nOther Jackery devices found:\n{other_jackery}\n\nOther BLE devices found: {other_ble_count}. They are hidden because they cannot be selected safely.",
+        "description": "Select the Bluetooth device for SolarVault **{serial}**. Home Assistant will connect and read its status to verify the key.",
         "data": {
           "address": "Matching Jackery device"
         },
@@ -115,18 +157,24 @@
       },
       "bluetooth_empty": {
         "title": "No matching Bluetooth device found",
-        "description": "No visible Bluetooth advertisement matches serial **{serial}** yet.\n\nOther Jackery devices found:\n{other_jackery}\n\nOther BLE devices found: {other_ble_count}.",
+        "description": "Home Assistant couldn't find SolarVault **{serial}**. Wake it, make sure it's within range of your Bluetooth adapter or proxy, and scan again.",
         "menu_options": {
           "bluetooth": "Scan again",
-          "system": "Choose another Jackery device"
+          "system": "Choose another Jackery device",
+          "local_key": "Check the serial number and Bluetooth key",
+          "jackery_login": "Sign in to Jackery to retrieve the key"
         }
       },
       "validate": {
-        "title": "Validate Bluetooth connection",
-        "description": "{reason}\n\nDetails: {details}\n\nMake sure the device is nearby and not connected to the Jackery app.",
+        "title": "Bluetooth verification failed",
+        "description": "{reason}\n\nDetails: {details}\n\nIf you tried automatic setup, sign in to Jackery to retrieve the key. Before retrying, disconnect the SolarVault in the Jackery app and make sure it's within Bluetooth range.",
         "menu_options": {
           "validate": "Try again",
-          "bluetooth": "Choose another Bluetooth device"
+          "auto_bluetooth": "Scan again for automatic setup",
+          "bluetooth": "Choose another Bluetooth device",
+          "system": "Choose another SolarVault from your account",
+          "local_key": "Enter an existing Bluetooth key",
+          "jackery_login": "Sign in to Jackery to retrieve the key"
         }
       },
       "confirm": {
@@ -134,6 +182,7 @@
         "description": "✅ **{name} connected successfully and returned its status.**",
         "menu_options": {
           "create": "Add device",
+          "auto_bluetooth": "Scan for another SolarVault",
           "bluetooth": "Choose another Bluetooth device"
         }
       },
@@ -163,7 +212,9 @@
       }
     },
     "error": {
+      "missing_serial": "Select or enter a SolarVault serial number.",
       "invalid_auth": "The Jackery credentials were rejected.",
+      "no_devices": "This account has no devices. Try the account used to set up your SolarVault.",
       "cannot_connect": "Could not reach the Jackery service.",
       "unknown": "Unexpected Jackery service error.",
       "invalid_region": "Enter a two-letter region code, for example DE or US.",

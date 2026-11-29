@@ -3,7 +3,7 @@
 Do you also want to be able to run your Jackery battery completely offline without any dependence on any cloud that could go down?
 
 Well, then this Home Assistant integration is just for you!
-Jackery cloud access is used during initial setup to obtain the device-specific Bluetooth key and when you explicitly request firmware download URLs; normal device operation is completely local.
+Normal device operation is completely local. Jackery cloud access is used when you sign in to retrieve the device-specific Bluetooth key or explicitly request firmware download URLs.
 
 > [!WARNING]
 > This integration is experimental. Commands affecting EPS output or grid export
@@ -50,12 +50,11 @@ I'm open to support more devices. Those are just the ones I have access to and w
 
 ## Setup
 
-The configuration wizard asks for the Jackery account login mode, account, password, and (for email accounts) two-letter region code. The password and session token are used only in memory and are not stored. After login:
+Choose **New Jackery SolarVault → Try automatic Bluetooth setup (recommended)**. Home Assistant scans for nearby SolarVaults, calculates the key from the device's Bluetooth advertisement, and verifies it by reading the device status. If several units are found, select yours by serial number. Choose **Add device** once verification succeeds.
 
-1. Select a SolarVault system from the account.
-2. Let Home Assistant scan for its Bluetooth advertisement.
-3. Select the matching serial-number result.
-4. The wizard validates the key by connecting and reading initial telemetry.
+If automatic setup fails, choose **Sign in to Jackery to retrieve the key**. You can also choose sign-in from the setup menu. Enter your account credentials and, for email login, your two-letter account region. Select the SolarVault from your account, then complete Bluetooth verification. Home Assistant uses the password and session token only during setup.
+
+If you already have the Base64 key, choose **Enter an existing Bluetooth key** and select or enter the SolarVault serial number.
 
 The Bluetooth key and selected Bluetooth address are stored in Home Assistant's config-entry storage. Protect Home Assistant backups and its `.storage` directory, because Home Assistant does not provide a general encrypted secret store for config-entry values.
 

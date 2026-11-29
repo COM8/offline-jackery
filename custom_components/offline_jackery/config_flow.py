@@ -7,7 +7,7 @@ from __future__ import annotations
 import ipaddress
 import secrets
 import socket
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 from bleak.exc import BleakError
@@ -23,7 +23,14 @@ from .api import (
     JackeryConnectionError,
     JackerySystem,
 )
-from .bluetooth import SolarVaultClient, advertised_serial, is_jackery, serial_matches
+from .bluetooth import (
+    SolarVaultClient,
+    advertised_bluetooth_key,
+    advertised_guuid,
+    advertised_serial,
+    is_jackery,
+    serial_matches,
+)
 from .bridge import (
     HOMEWIZARD_API_PORT,
     BridgeError,
@@ -37,12 +44,14 @@ from .homey import HomeyEnergyDongleBridge, homey_telegram, normalize_homey_seri
 from .jackery_3p import Jackery3PDiscoveryBridge, normalize_3p_serial, normalize_bind_key
 from .protocol import ProtocolError, decode_bluetooth_key
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
 CONF_ADDRESS = "address"
 CONF_BLUETOOTH_KEY = "bluetooth_key"
 CONF_LOGIN_METHOD = "login_method"
 CONF_ACCOUNT = "account"
 CONF_REGION = "region"
-CONF_RESCAN = "rescan"
 CONF_SERIAL_NUMBER = "serial_number"
 CONF_SYSTEM_NAME = "system_name"
 CONF_ENTRY_TYPE = "entry_type"
@@ -137,6 +146,8 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self._system: JackerySystem | None = None
         self._key = ""
         self._address = ""
+        self._automatic_devices: dict[str, tuple[str, str]] = {}
+        self._using_automatic_key = False
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Choose a locally controlled Jackery or a meter bridge."""
@@ -158,18 +169,117 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_jackery(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Offer automatic Bluetooth setup before the other methods."""
+        del user_input
+        return self.async_show_menu(step_id="jackery", menu_options=["auto_bluetooth", "jackery_login", "local_key"])
+
+    async def async_step_auto_bluetooth(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Find nearby SolarVaults that can use automatic setup."""
+        del user_input
+        self._automatic_devices.clear()
+        if bluetooth.async_scanner_count(self.hass, connectable=True) == 0:
+            return self.async_abort(reason="no_bluetooth_adapter")
+
+        configured = {serial.casefold() for serial in self._async_current_ids(include_ignore=False) if serial}
+        discoveries = await self._async_scan_bluetooth()
+        options: list[selector.SelectOptionDict] = []
+        for info in discoveries:
+            if not is_jackery(info.service_uuids) or info.address in self._automatic_devices:
+                continue
+            serial = advertised_serial(dict(info.manufacturer_data), include_accessories=False)
+            if not serial or serial.strip().casefold() in configured:
+                continue
+            key = advertised_bluetooth_key(serial, advertised_guuid(dict(info.service_data), serial))
+            if key is None:
+                continue
+            serial = serial.strip().upper()
+            self._automatic_devices[info.address] = (serial, key)
+            options.append(selector.SelectOptionDict(value=info.address, label=f"{serial} — {info.address}"))
+
+        if not options:
+            return self.async_show_menu(step_id="auto_bluetooth", menu_options=["jackery_login", "auto_bluetooth", "local_key"])
+        if len(options) == 1:
+            return await self.async_step_auto_bluetooth_device({CONF_ADDRESS: options[0]["value"]})
+        options.sort(key=lambda option: option["label"])
+        return self.async_show_form(
+            step_id="auto_bluetooth_device",
+            data_schema=vol.Schema({vol.Required(CONF_ADDRESS): selector.SelectSelector(selector.SelectSelectorConfig(options=options))}),
+        )
+
+    async def async_step_auto_bluetooth_device(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Try the calculated key for the selected address."""
+        if user_input is None or user_input[CONF_ADDRESS] not in self._automatic_devices:
+            return await self.async_step_auto_bluetooth()
+        self._address = user_input[CONF_ADDRESS]
+        serial, self._key = self._automatic_devices[self._address]
+        self._cloud = None
+        self._using_automatic_key = True
+        self._system = JackerySystem(f"SolarVault {serial}", serial, None, None, None)
+        return await self.async_step_validate()
+
+    async def async_step_local_key(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Use an existing device key without contacting Jackery."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            serial = user_input[CONF_SERIAL_NUMBER].strip().upper()
+            key = user_input[CONF_BLUETOOTH_KEY].strip()
+            if not serial:
+                errors[CONF_SERIAL_NUMBER] = "missing_serial"
+            else:
+                try:
+                    decode_bluetooth_key(key)
+                except ProtocolError:
+                    return await self.async_step_local_key_invalid()
+                self._cloud = None
+                self._using_automatic_key = False
+                self._system = JackerySystem(
+                    name=user_input.get(CONF_SYSTEM_NAME, "").strip() or f"SolarVault {serial}",
+                    serial_number=serial,
+                    model_code=None,
+                    device_id=None,
+                    bluetooth_key=None,
+                )
+                self._key = key
+                return await self.async_step_bluetooth()
+
+        serials = []
+        if bluetooth.async_scanner_count(self.hass, connectable=True):
+            discoveries = await self._async_scan_bluetooth()
+            serials = sorted({serial.strip().upper() for info in discoveries if is_jackery(info.service_uuids) and (serial := advertised_serial(dict(info.manufacturer_data), include_accessories=False)) and serial.strip()})
+        serial_field = vol.Required(CONF_SERIAL_NUMBER, default=serials[0]) if len(serials) == 1 else vol.Required(CONF_SERIAL_NUMBER)
+        serial_selector = selector.SelectSelector(selector.SelectSelectorConfig(options=serials, custom_value=True)) if serials else selector.TextSelector()
+        return self.async_show_form(
+            step_id="local_key",
+            data_schema=vol.Schema(
+                {
+                    serial_field: serial_selector,
+                    vol.Required(CONF_BLUETOOTH_KEY): selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
+                    vol.Optional(CONF_SYSTEM_NAME): selector.TextSelector(),
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_local_key_invalid(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Offer key entry and sign-in after an unreadable key."""
+        del user_input
+        return self.async_show_menu(step_id="local_key_invalid", menu_options=["local_key", "jackery_login"])
+
+    async def async_step_jackery_login(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Authenticate without persisting the account credentials."""
         errors: dict[str, str] = {}
+        suggested_values: dict[str, str] = {}
         if user_input is not None:
             method = user_input[CONF_LOGIN_METHOD]
             account = user_input[CONF_ACCOUNT].strip()
             region = user_input.get(CONF_REGION, "").strip().upper()
-            if method == "email" and len(region) != REGION_CODE_LENGTH:
+            suggested_values = {CONF_LOGIN_METHOD: method, CONF_ACCOUNT: account, CONF_REGION: region}
+            if method == "email" and (len(region) != REGION_CODE_LENGTH or not region.isascii() or not region.isalpha()):
                 errors[CONF_REGION] = "invalid_region"
             else:
-                self._cloud = JackeryCloudClient(async_get_clientsession(self.hass))
+                cloud = JackeryCloudClient(async_get_clientsession(self.hass))
                 try:
-                    systems = await self._cloud.async_login(
+                    systems = await cloud.async_login(
                         account=account if method == "email" else None,
                         phone=account if method == "phone" else None,
                         password=user_input["password"],
@@ -183,27 +293,29 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     LOGGER.exception("Jackery account setup failed")
                     errors["base"] = "unknown"
                 else:
-                    self._systems = {item.serial_number: item for item in systems}
-                    if not self._systems:
-                        return self.async_abort(reason="no_devices")
-                    return await self.async_step_system()
+                    if systems:
+                        self._cloud = cloud
+                        self._systems = {item.serial_number: item for item in systems}
+                        return await self.async_step_system()
+                    errors["base"] = "no_devices"
 
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_LOGIN_METHOD, default="email"): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=["email", "phone"],
+                        translation_key="login_method",
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Required(CONF_ACCOUNT): selector.TextSelector(),
+                vol.Required("password"): selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
+                vol.Optional(CONF_REGION): selector.TextSelector(),
+            }
+        )
         return self.async_show_form(
-            step_id="jackery",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_LOGIN_METHOD, default="email"): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=["email", "phone"],
-                            translation_key="login_method",
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    vol.Required(CONF_ACCOUNT): selector.TextSelector(),
-                    vol.Required("password"): selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
-                    vol.Optional(CONF_REGION): selector.TextSelector(),
-                }
-            ),
+            step_id="jackery_login",
+            data_schema=self.add_suggested_values_to_schema(schema, suggested_values),
             errors=errors,
         )
 
@@ -303,18 +415,21 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         """Select one account system and obtain its Bluetooth key."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            self._system = self._systems[user_input[CONF_SERIAL_NUMBER]]
+            system = self._systems[user_input[CONF_SERIAL_NUMBER]]
             if self._cloud is None:
                 raise RuntimeError("Jackery cloud client is not initialized")
             try:
-                self._key = await self._cloud.async_bluetooth_key(self._system)
-                decode_bluetooth_key(self._key)
+                key = await self._cloud.async_bluetooth_key(system)
+                decode_bluetooth_key(key)
             except JackeryApiError, ProtocolError:
                 LOGGER.exception("Could not obtain a valid Jackery Bluetooth key")
                 errors["base"] = "key_failed"
             else:
-                await self.async_set_unique_id(self._system.serial_number)
+                await self.async_set_unique_id(system.serial_number)
                 self._abort_if_unique_id_configured()
+                self._system = system
+                self._key = key
+                self._using_automatic_key = False
                 return await self.async_step_bluetooth()
 
         options = [
@@ -324,103 +439,106 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             )
             for serial, system in self._systems.items()
         ]
+        previous_serial = self._system.serial_number if self._system else None
+        suggested_serial = next((serial for serial in self._systems if serial_matches(serial, previous_serial, None)), None)
+        if suggested_serial is None and len(options) == 1:
+            suggested_serial = options[0]["value"]
+        serial_field = vol.Required(CONF_SERIAL_NUMBER, default=suggested_serial) if suggested_serial is not None else vol.Required(CONF_SERIAL_NUMBER)
         return self.async_show_form(
             step_id="system",
-            data_schema=vol.Schema({vol.Required(CONF_SERIAL_NUMBER): selector.SelectSelector(selector.SelectSelectorConfig(options=options))}),
+            data_schema=vol.Schema({serial_field: selector.SelectSelector(selector.SelectSelectorConfig(options=options))}),
             errors=errors,
         )
 
     async def async_step_bluetooth(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
-        """Actively scan and allow only a serial-matching Jackery device."""
+        """Scan for a Jackery device matching the selected serial."""
         if self._system is None:
             return self.async_abort(reason="invalid_state")
-        errors: dict[str, str] = {}
         if bluetooth.async_scanner_count(self.hass, connectable=True) == 0:
             return self.async_abort(reason="no_bluetooth_adapter")
         if user_input is not None:
-            if user_input.get(CONF_RESCAN):
-                return await self.async_step_bluetooth()
             self._address = user_input[CONF_ADDRESS]
             return await self.async_step_validate()
 
-        await bluetooth.async_request_active_scan(self.hass)
-        discoveries = bluetooth.async_discovered_service_info(self.hass, connectable=True)
+        discoveries = await self._async_scan_bluetooth()
         matching: list[selector.SelectOptionDict] = []
-        other_jackery: list[str] = []
-        other_ble = 0
+        cloud_setup = self._cloud is not None
         for info in discoveries:
-            jackery = is_jackery(list(info.service_uuids))
-            serial = advertised_serial(dict(info.manufacturer_data))
-            label = f"{info.name or 'Unnamed'} — {info.address}"
-            if serial:
-                label += f" — serial {serial}"
-            if jackery and serial_matches(self._system.serial_number, serial, info.name):
-                matching.append(selector.SelectOptionDict(value=info.address, label=f"✓ Match — {label}"))
-            elif jackery:
-                other_jackery.append(label)
-            else:
-                other_ble += 1
-        matching.sort(key=lambda item: str(item["label"]))
+            if not is_jackery(info.service_uuids):
+                continue
+            manufacturer_data = dict(info.manufacturer_data)
+            serial = advertised_serial(manufacturer_data, include_accessories=False)
+            if serial is None and advertised_serial(manufacturer_data) is not None:
+                continue
+            if serial_matches(self._system.serial_number, serial, info.name if cloud_setup else None):
+                matching.append(selector.SelectOptionDict(value=info.address, label=f"{info.name or self._system.name} — {info.address}"))
+        matching.sort(key=lambda option: option["label"])
+        placeholders = {"serial": self._system.serial_number}
         if not matching:
             return self.async_show_menu(
                 step_id="bluetooth_empty",
-                menu_options=["bluetooth", "system"],
-                description_placeholders={
-                    "serial": self._system.serial_number,
-                    "other_jackery": "\n".join(f"• {item}" for item in other_jackery[:8]) or "None",
-                    "other_ble_count": str(other_ble),
-                },
+                menu_options=["bluetooth", "system"] if cloud_setup else ["bluetooth", "local_key", "jackery_login"],
+                description_placeholders=placeholders,
             )
-        details = "\n".join(f"• {item}" for item in other_jackery[:8]) or "None"
+        address_field = vol.Required(CONF_ADDRESS, default=matching[0]["value"]) if len(matching) == 1 else vol.Required(CONF_ADDRESS)
         return self.async_show_form(
             step_id="bluetooth",
-            data_schema=vol.Schema({vol.Required(CONF_ADDRESS): selector.SelectSelector(selector.SelectSelectorConfig(options=matching))}),
-            description_placeholders={
-                "serial": self._system.serial_number,
-                "other_jackery": details,
-                "other_ble_count": str(other_ble),
-            },
-            errors=errors,
+            data_schema=vol.Schema({address_field: selector.SelectSelector(selector.SelectSelectorConfig(options=matching))}),
+            description_placeholders=placeholders,
         )
 
+    async def _async_scan_bluetooth(self) -> Iterable[bluetooth.BluetoothServiceInfoBleak]:
+        """Read advertisements from connectable Bluetooth adapters."""
+        # Older Home Assistant versions expose discoveries without the active scan API.
+        request_active_scan = getattr(bluetooth, "async_request_active_scan", None)
+        if request_active_scan is not None:
+            await request_active_scan(self.hass)
+        return bluetooth.async_discovered_service_info(self.hass, connectable=True)
+
     async def async_step_bluetooth_empty(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
-        """Route menu choices when no matching Bluetooth device was visible."""
+        """Rescan if Home Assistant refreshes the empty result."""
         del user_input
         return await self.async_step_bluetooth()
 
     async def async_step_validate(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Connect with the key and read the first complete status snapshot."""
         del user_input
+        if self._system is None:
+            return self.async_abort(reason="invalid_state")
         device = bluetooth.async_ble_device_from_address(self.hass, self._address, connectable=True)
         if device is None:
-            return self.async_abort(reason="device_unavailable")
+            return self._show_validation_menu(reason="The selected Bluetooth device is no longer available.", details="Scan again to find the device.")
         client = SolarVaultClient(device, decode_bluetooth_key(self._key))
+        reason = "Could not connect to the device over Bluetooth."
         try:
             await client.async_connect()
-        except VALIDATION_EXCEPTIONS as err:
-            LOGGER.exception("Initial Jackery Bluetooth connection failed")
-            await client.async_disconnect()
-            return self._show_validation_menu(
-                reason="The Bluetooth connection could not be opened.",
-                details=str(err) or err.__class__.__name__,
-            )
-        try:
+            reason = "Connected over Bluetooth, but the device did not return a valid status response."
             await client.async_read()
         except VALIDATION_EXCEPTIONS as err:
-            LOGGER.exception("Initial Jackery Bluetooth status read failed")
-            await client.async_disconnect()
-            return self._show_validation_menu(
-                reason=("The Bluetooth connection opened, but the first status read failed."),
-                details=str(err) or err.__class__.__name__,
-            )
-        await client.async_disconnect()
+            LOGGER.debug("Initial Jackery Bluetooth validation failed", exc_info=True)
+            details = "The device did not respond in time." if isinstance(err, TimeoutError) else str(err) or err.__class__.__name__
+            return self._show_validation_menu(reason=reason, details=details)
+        finally:
+            try:
+                await client.async_disconnect()
+            except VALIDATION_EXCEPTIONS:
+                LOGGER.debug("Could not disconnect after Jackery Bluetooth validation", exc_info=True)
+        if self._cloud is None:
+            await self.async_set_unique_id(self._system.serial_number)
+            self._abort_if_unique_id_configured()
         return await self.async_step_confirm()
 
     def _show_validation_menu(self, *, reason: str, details: str) -> config_entries.ConfigFlowResult:
         """Show actionable retry choices after connect or read validation fails."""
+        if self._using_automatic_key:
+            options = ["jackery_login", "validate", "auto_bluetooth", "local_key"]
+        elif self._cloud is not None:
+            options = ["validate", "bluetooth", "system", "local_key", "jackery_login"]
+        else:
+            options = ["validate", "bluetooth", "jackery_login", "local_key"]
         return self.async_show_menu(
             step_id="validate",
-            menu_options=["validate", "bluetooth"],
+            menu_options=options,
             description_placeholders={
                 "reason": reason,
                 "details": details,
@@ -434,7 +552,7 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         del user_input
         return self.async_show_menu(
             step_id="confirm",
-            menu_options=["create", "bluetooth"],
+            menu_options=["create", "auto_bluetooth" if self._using_automatic_key else "bluetooth"],
             description_placeholders={"name": self._system.name},
         )
 

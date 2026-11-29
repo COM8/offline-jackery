@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 from collections.abc import Callable
 from itertools import cycle
@@ -46,6 +47,10 @@ SET_FOLLOW_METER = (3044, 121)
 BIND_SMART_METER = (3012, 108)
 UNBIND_SMART_METER = (3013, 109)
 ALREADY_BOUND = -2
+GUID_ADVERTISEMENT_LENGTH = 14
+GUID_SERIAL_MIN_LENGTH = 8
+KEY_SERIAL_END = 15
+KEY_GUID_END = 12
 
 
 def binding_failures(results: object, serial: str) -> list[dict[str, Any]]:
@@ -69,7 +74,7 @@ def binding_failures(results: object, serial: str) -> list[dict[str, Any]]:
     return failures
 
 
-def advertised_serial(manufacturer_data: dict[int, bytes]) -> str | None:
+def advertised_serial(manufacturer_data: dict[int, bytes], *, include_accessories: bool = True) -> str | None:
     """
     Decode the plain serial carried in Jackery manufacturer data.
 
@@ -77,9 +82,10 @@ def advertised_serial(manufacturer_data: dict[int, bytes]) -> str | None:
     treats its first byte as a category, and appends the remaining byte to the
     manufacturer payload. Categories 2 and 9 are Jackery devices/accessories.
     """
+    categories = (2, 9) if include_accessories else (2,)
     for company_id, value in manufacturer_data.items():
         prefix = company_id.to_bytes(2, "little", signed=False)
-        if prefix[0] not in {2, 9}:
+        if prefix[0] not in categories:
             continue
         try:
             serial = (prefix[1:] + bytes(value)).decode("ascii").strip("\x00")
@@ -90,15 +96,67 @@ def advertised_serial(manufacturer_data: dict[int, bytes]) -> str | None:
     return None
 
 
+def advertised_guuid(service_data: dict[str, bytes], serial: str | None) -> str | None:
+    """Decode the device GUID from Jackery's BDEE service advertisement."""
+    if not serial:
+        return None
+    payload = next(
+        (value for uuid, value in service_data.items() if uuid.lower() in {"bdee", "0000bdee-0000-1000-8000-00805f9b34fb"}),
+        None,
+    )
+    if payload is None or len(payload) != GUID_ADVERTISEMENT_LENGTH or len(serial) < GUID_SERIAL_MIN_LENGTH:
+        return None
+
+    # The app applies RC4 with the serial-derived key, validates the trailing
+    # Modbus CRC, then XOR-decodes the payload. Keep the decoded GUID as hex,
+    # matching the byte representation used by the app's key lookup.
+    key = (serial[:3] + serial[-5:] + "LYx*G!6u9#").encode()
+    state = list(range(256))
+    j = 0
+    for i in range(256):
+        j = (j + state[i] + key[i % len(key)]) & 0xFF
+        state[i], state[j] = state[j], state[i]
+    i = j = 0
+    decoded = bytearray()
+    for value in payload:
+        i = (i + 1) & 0xFF
+        j = (j + state[i]) & 0xFF
+        state[i], state[j] = state[j], state[i]
+        decoded.append(value ^ state[(state[i] + state[j]) & 0xFF])
+
+    data, checksum = decoded[:-2], decoded[-2:]
+    crc = 0xFFFF
+    for value in data:
+        crc ^= value
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+    if bytes((crc & 0xFF, crc >> 8)) != checksum:
+        return None
+
+    xor = data[-1]
+    identity = bytes(value ^ xor for value in data[:-1])
+    return identity[2:8].hex()
+
+
+def advertised_bluetooth_key(serial: str | None, guuid: str | None) -> str | None:
+    """Assemble the 16-byte AES key observed in SolarVault 3 Pro firmware."""
+    if serial is None or guuid is None or len(serial) < KEY_SERIAL_END or len(guuid) < KEY_GUID_END:
+        return None
+    key = (serial[:4] + serial[11:KEY_SERIAL_END]).lower() + guuid[4:KEY_GUID_END].lower()
+    return base64.b64encode(key.encode("ascii")).decode("ascii")
+
+
 def is_jackery(service_uuids: list[str] | tuple[str, ...]) -> bool:
     """Return whether an advertisement exposes Jackery's GATT service."""
     return JACKERY_SERVICE_UUID in {value.lower() for value in service_uuids}
 
 
 def serial_matches(expected: str, advertised: str | None, name: str | None) -> bool:
-    """Match the API serial against decoded advertisement data or local name."""
+    """Use the advertised serial when present and fall back to the local name."""
     wanted = expected.strip().casefold()
-    return bool(wanted and ((advertised and advertised.strip().casefold() == wanted) or (name and wanted in name.casefold())))
+    if advertised:
+        return bool(wanted and advertised.strip().casefold() == wanted)
+    return bool(wanted and name and wanted in name.casefold())
 
 
 def devices_by_serial(records: object) -> dict[str, dict[str, Any]]:

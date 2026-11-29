@@ -28,6 +28,7 @@ def test_serial_match_is_exact_or_name_fallback() -> None:
     assert serial_matches("SV123", "sv123", None)
     assert serial_matches("SV123", None, "Jackery-SV123")
     assert not serial_matches("SV123", "SV1234", "Jackery")
+    assert not serial_matches("SV123", "SV1234", "Jackery-SV1234")
 
 
 def test_existing_smart_meter_binding_is_idempotent() -> None:
