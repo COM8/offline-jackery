@@ -122,7 +122,7 @@ async def async_setup(hass: HomeAssistant, _config: dict) -> bool:
             )
             if not any(system.serial_number == serial_number for system in systems):
                 raise ServiceValidationError("The Jackery account does not contain the selected SolarVault")
-            return await client.async_firmware_urls(serial_number)
+            return await client.async_firmware_urls(serial_number, read_versions=entry.runtime_data.coordinator.async_read_ota_versions)
         except JackeryApiError as err:
             raise ServiceValidationError(str(err)) from err
 

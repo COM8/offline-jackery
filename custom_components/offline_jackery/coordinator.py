@@ -13,6 +13,7 @@ from bleak.exc import BleakError
 from homeassistant.components import bluetooth, logbook
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .bluetooth import SolarVaultClient
@@ -157,6 +158,18 @@ class OfflineJackeryDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]])
         """Bypass reconnect backoff for an explicit user request."""
         self._backoff.reset()
         await self.async_request_refresh()
+
+    async def async_read_ota_versions(self) -> list[dict[str, Any]]:
+        """Read installed module versions over the managed Bluetooth connection."""
+        if not self.connected:
+            await self.async_force_refresh()
+        client = self._client
+        if client is None or not client.is_connected:
+            raise ServiceValidationError("SolarVault must be reachable over Bluetooth to look up firmware downloads")
+        try:
+            return await client.async_read_ota_versions()
+        except (BleakError, ConnectionError, TimeoutError, RuntimeError) as err:
+            raise ServiceValidationError("Could not read the SolarVault's installed module versions over Bluetooth") from err
 
     async def async_set_eps(self, enabled: bool) -> None:
         """Write EPS state and refresh all related entities."""

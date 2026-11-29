@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
@@ -199,7 +200,7 @@ class JackeryCloudClient:
             "network": "wifi",
         }
 
-    async def _request(self, method: str, path: str, fields: dict[str, str] | None = None) -> Any:
+    async def _request(self, method: str, path: str, fields: dict[str, str] | None = None, *, json_body: dict[str, Any] | None = None) -> Any:
         try:
             async with self._session.request(
                 method,
@@ -207,6 +208,7 @@ class JackeryCloudClient:
                 headers=self._headers(),
                 params=fields if method == "GET" else None,
                 data=fields if method == "POST" else None,
+                json=json_body,
                 timeout=aiohttp.ClientTimeout(total=20),
             ) as response:
                 if response.status in {401, 403}:
@@ -276,9 +278,22 @@ class JackeryCloudClient:
             return system.bluetooth_key
         raise JackeryApiError("The selected system did not provide a Bluetooth key")
 
-    async def async_firmware_urls(self, serial_number: str) -> dict[str, Any]:
+    async def async_firmware_urls(
+        self,
+        serial_number: str,
+        *,
+        read_versions: Callable[[], Awaitable[list[dict[str, Any]]]] | None = None,
+    ) -> dict[str, Any]:
         """Get available OTA module links without starting an update."""
         versions = await self._request("GET", "device/ota/list", {"deviceSnList": serial_number})
+        result = await self._async_firmware_result(serial_number, versions)
+        if read_versions is not None and not result["urls"] and result["target_version"] and result["target_version"] != result["current_version"]:
+            installed = await read_versions()
+            versions = await self._request("POST", "device/ota/version/list", json_body={"list": installed})
+            return await self._async_firmware_result(serial_number, versions)
+        return result
+
+    async def _async_firmware_result(self, serial_number: str, versions: object) -> dict[str, Any]:
         if not isinstance(versions, list):
             raise JackeryApiError("Jackery returned an invalid OTA version list")
         version = next((item for item in versions if isinstance(item, dict) and item.get("deviceSn") == serial_number), None)
@@ -293,7 +308,9 @@ class JackeryCloudClient:
         }
         firmware_ids = version.get("targetModuleVersion")
         target_version_id = version.get("targetVersionId")
-        if not isinstance(firmware_ids, list) or not firmware_ids or not all(isinstance(item, str) and item for item in firmware_ids) or not isinstance(target_version_id, (str, int)) or not str(target_version_id):
+        if not isinstance(firmware_ids, list) or not firmware_ids or not all(type(item) is int or (isinstance(item, str) and item) for item in firmware_ids):
+            return result
+        if not (type(target_version_id) is int or (isinstance(target_version_id, str) and target_version_id)):
             return result
         links = await self._request(
             "POST",
@@ -301,7 +318,7 @@ class JackeryCloudClient:
             {
                 "deviceSn": serial_number,
                 "subDeviceSn": "",
-                "targetFirmwareIds": ",".join(firmware_ids),
+                "targetFirmwareIds": ",".join(str(item) for item in firmware_ids),
                 "targetVersionId": str(target_version_id),
             },
         )

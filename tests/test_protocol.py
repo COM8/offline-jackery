@@ -64,3 +64,8 @@ def test_page_assembler_out_of_order() -> None:
     first = ResponsePage(1, 2, 3019, 120, 0, b'{"ok":')
     assert assembler.add(second) is None
     assert assembler.add(first) == {"ok": True}
+
+
+def test_ota_version_response_accepts_array_body() -> None:
+    page = ResponsePage(1, 1, 3006, 100, 0, b'[{"deviceSn":"SV123","status":0}]')
+    assert PageAssembler().add(page) == {"body": [{"deviceSn": "SV123", "status": 0}]}

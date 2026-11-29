@@ -22,6 +22,7 @@ AES_BLOCK_BYTES = 16
 ENCRYPTED_PACKET_OVERHEAD = 32
 MIN_PLAINTEXT_BYTES = 20
 RESPONSE_HEADER_BYTES = 16
+READ_OTA_VERSIONS = (3006, 100)
 
 
 class ProtocolError(RuntimeError):
@@ -163,6 +164,8 @@ class PageAssembler:
             value = json.loads(raw.decode()) if raw else {}
         except (UnicodeDecodeError, json.JSONDecodeError) as err:
             raise ProtocolError("Response body is not valid JSON") from err
+        if key == READ_OTA_VERSIONS and isinstance(value, list):
+            return {"body": value}
         if not isinstance(value, dict):
             raise ProtocolError("Response JSON body is not an object")
         return value

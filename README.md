@@ -63,6 +63,8 @@ The Bluetooth key and selected Bluetooth address are stored in Home Assistant's 
 
 In **Developer Tools → Actions**, choose **Offline Jackery: Show firmware download URLs**. Select your SolarVault config entry, choose email or phone login, and enter the Jackery account and password. Email login also requires the same two-letter region code used during setup. The action returns the current and target versions, update status, and any available firmware module URLs. It only queries OTA metadata; it does not start an update or download a file.
 
+If Jackery reports a different target version and the cloud lookup yields no URLs, the action reads the installed module versions over Bluetooth and uses them to look up the download links. Keep the SolarVault reachable from Home Assistant's Bluetooth adapter or proxy for this fallback.
+
 The credentials and session token are used only for this call and are not stored by the integration. Use the action interactively rather than saving a password in an automation. If the device has no offered update, the `urls` field may be empty.
 
 ## Local Shelly Pro 3EM <-> HomeWizard P1 Meter Bridge

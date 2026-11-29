@@ -18,8 +18,10 @@ from .bridge import normalize_serial
 from .protocol import (
     JACKERY_SERVICE_UUID,
     NOTIFY_CHARACTERISTIC_UUID,
+    READ_OTA_VERSIONS,
     WRITE_CHARACTERISTIC_UUID,
     PageAssembler,
+    ProtocolError,
     build_command_pages,
     decrypt_packet,
     parse_response_page,
@@ -213,6 +215,14 @@ class SolarVaultClient:
         merge_dict(self.telemetry, telemetry)
         merge_dict(self.system, system)
         return {"telemetry": self.telemetry, "system": self.system}
+
+    async def async_read_ota_versions(self) -> list[dict[str, Any]]:
+        """Read the device and module versions used by Jackery's OTA lookup."""
+        response = await self._async_command(*READ_OTA_VERSIONS, {})
+        versions = response.get("body")
+        if not isinstance(versions, list) or not versions or not all(isinstance(item, dict) for item in versions):
+            raise ProtocolError("SolarVault returned an invalid OTA module version list")
+        return versions
 
     async def async_set_eps(self, enabled: bool) -> None:
         """Enable or disable the Off-grid/EPS output."""
