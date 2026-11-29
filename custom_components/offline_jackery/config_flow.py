@@ -74,6 +74,7 @@ BRIDGE_NORMALIZERS = {
     PROTOCOL_HOMEY: normalize_homey_serial,
 }
 ENTRY_VERSION = 3
+ENTRY_MINOR_VERSION = 2
 REGION_CODE_LENGTH = 2
 BRIDGE_PORT_MINIMUM = 1
 BRIDGE_PORT_MAXIMUM = 65535
@@ -128,6 +129,7 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     """Guide account login, system choice, discovery, and validation."""
 
     VERSION = ENTRY_VERSION
+    MINOR_VERSION = ENTRY_MINOR_VERSION
 
     def __init__(self) -> None:
         self._cloud: JackeryCloudClient | None = None

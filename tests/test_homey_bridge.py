@@ -86,7 +86,14 @@ def test_websocket_pushes_new_readings_answers_ping_and_closes_when_stale(monkey
         bridge = homey.HomeyEnergyDongleBridge(hass, host="192.0.2.14", serial="DEEF", advertise_address="127.0.0.1", port=0)
         first = {"total_act_power": 250, "total_act": 12345, "total_act_ret": 6789}
         second = {**first, "total_act_power": -420}
-        monkeypatch.setattr(bridge, "async_read_shelly", AsyncMock(side_effect=chain((first, second), repeat(BridgeError("Shelly offline")))))
+        read = AsyncMock(side_effect=chain((first, second), repeat(BridgeError("Shelly offline"))))
+        monkeypatch.setattr(bridge, "async_read_shelly", read)
+
+        def register(_service: object) -> object:
+            read.assert_awaited_once()
+            return broadcast()
+
+        zc.async_register_service.side_effect = register
         await bridge.async_start()
         try:
             port = listener_for(hass, 0).runner.addresses[0][1]
@@ -102,6 +109,24 @@ def test_websocket_pushes_new_readings_answers_ping_and_closes_when_stale(monkey
                 assert close.data == WSCloseCode.TRY_AGAIN_LATER
         finally:
             await bridge.async_stop()
+        assert listener_for(hass, 0).runner is None
+
+    asyncio.run(exercise())
+
+
+def test_bridge_does_not_advertise_before_a_valid_shelly_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    zeroconf = AsyncMock()
+    monkeypatch.setattr(homey, "AsyncZeroconf", zeroconf)
+
+    async def exercise() -> None:
+        hass = SimpleNamespace(data={}, async_create_background_task=lambda coro, _name: asyncio.create_task(coro))
+        bridge = homey.HomeyEnergyDongleBridge(hass, host="192.0.2.14", serial="DEEF", advertise_address="127.0.0.1", port=0)
+        monkeypatch.setattr(bridge, "async_read_shelly", AsyncMock(side_effect=BridgeError("Shelly offline")))
+        monkeypatch.setattr(bridge.reader, "close", AsyncMock())
+        with pytest.raises(BridgeError, match="Shelly offline"):
+            await bridge.async_start()
+        zeroconf.assert_not_called()
+        bridge.reader.close.assert_awaited_once()
         assert listener_for(hass, 0).runner is None
 
     asyncio.run(exercise())

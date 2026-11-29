@@ -179,7 +179,7 @@ DEVICE_FIELDS = {
     "socForceChg": enumeration("Forced charging", "Whether the controller requests forced battery charging.", "mdi:battery-charging", TOGGLE),
     "stackInPw": power("Inverter stack input power", "Power entering the inverter stack.", "mdi:current-ac"),
     "stackOutPw": power("Inverter stack output power", "Power leaving the inverter stack.", "mdi:current-ac"),
-    "deviceSn": diagnostic("Main unit serial number", "Serial identifier reported by the main unit.", "mdi:identifier", text=True),
+    "deviceSn": diagnostic("Main unit serial number", "Serial identifier recorded when the main unit was configured.", "mdi:identifier", text=True),
 }
 
 SYSTEM_FIELDS = {
@@ -258,7 +258,6 @@ PLUG_FIELDS = {
 }
 FIRMWARE_FIELDS = {
     "versionId": diagnostic("firmware version identifier", "Installed version identifier reported by the SolarVault's Bluetooth OTA version query.", "mdi:chip", text=True),
-    "status": diagnostic("firmware status code", "OTA version query status code for this module.", "mdi:cellphone-arrow-down"),
 }
 STORM_FIELDS = {
     "alertId": diagnostic("alert identifier", "Identifier of this weather alert.", "mdi:weather-lightning", text=True),

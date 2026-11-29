@@ -2,11 +2,15 @@
 
 """Tests for firmware-backed SolarVault entity metadata."""
 
+import asyncio
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.helpers import entity_registry as er
 
+from custom_components.offline_jackery import async_migrate_entry
 from custom_components.offline_jackery.sensor import OfflineJackerySensor
 from custom_components.offline_jackery.telemetry import FIELD_METADATA, boolean_value, field_for, numeric_value, read_fields
 
@@ -90,3 +94,34 @@ def test_existing_sensor_keeps_its_unique_id_and_metadata() -> None:
     assert entity.native_value == 172280
     assert entity.native_unit_of_measurement == "Wh"
     assert entity.extra_state_attributes["protocol_field"] == "telemetry.pv1Egy"
+
+
+def test_migration_disables_only_retired_solarvault_sensors(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry = Mock()
+    entry = SimpleNamespace(entry_id="entry", data={"serial_number": "SV123"}, version=3, minor_version=1)
+    hass = SimpleNamespace(config_entries=Mock())
+
+    def sensor(suffix: str, *, domain: str = "sensor", disabled: bool = False) -> SimpleNamespace:
+        return SimpleNamespace(entity_id=f"{domain}.{suffix}", unique_id=f"SV123_{suffix}", platform="offline_jackery", domain=domain, disabled=disabled)
+
+    malformed = sensor("system_ongridOtAcLo")
+    old_status = sensor("accessories_firmware_SV123_status")
+    monkeypatch.setattr(er, "async_get", lambda _: registry)
+    monkeypatch.setattr(
+        er,
+        "async_entries_for_config_entry",
+        lambda *_: [
+            malformed,
+            old_status,
+            sensor("system_ongridOtAcLoadEgy"),
+            sensor("accessories_firmware_SV123_versionId"),
+            sensor("accessories_meter_METER1_aPhaseEgy"),
+            sensor("bluetooth_connection", domain="binary_sensor"),
+            sensor("legacy", disabled=True),
+        ],
+    )
+
+    assert asyncio.run(async_migrate_entry(hass, entry))
+    assert [args.args[0] for args in registry.async_update_entity.call_args_list] == [malformed.entity_id, old_status.entity_id]
+    assert all(args.kwargs == {"disabled_by": er.RegistryEntryDisabler.INTEGRATION} for args in registry.async_update_entity.call_args_list)
+    hass.config_entries.async_update_entry.assert_called_once_with(entry, data=entry.data, version=3, minor_version=2)

@@ -95,16 +95,17 @@ class HomeyEnergyDongleBridge:
         return await self.reader.read()
 
     async def async_start(self) -> None:
-        """Serve the WebSocket before advertising it."""
+        """Serve a fresh first telegram before advertising the WebSocket."""
         self.reader.start()
         try:
+            await self._async_update_frame()
             await self._listener.claim(self._route_owner, {("GET", HOMEY_PATH): self._websocket})
             self._routes_claimed = True
             service = homey_service_info(serial=self.serial, address=self.address, port=self.port)
             self._zeroconf = AsyncZeroconf(zc=HomeWizardZeroconf(interfaces=[self.address]))
-            await (await self._zeroconf.async_register_service(service))
             self._task = self.hass.async_create_background_task(self._poll(), f"offline_jackery_homey_{self.serial}")
-        except Exception:
+            await (await self._zeroconf.async_register_service(service))
+        except Exception, asyncio.CancelledError:
             await self.async_stop()
             raise
 
@@ -129,23 +130,28 @@ class HomeyEnergyDongleBridge:
     async def _poll(self) -> None:
         loop = asyncio.get_running_loop()
         failed = False
+        delay = HOMEY_POLL_SECONDS
         while True:
+            await asyncio.sleep(delay)
             started = loop.time()
             try:
-                frame = homey_telegram(await self.async_read_shelly(), invert_power=self.invert_power)
+                await self._async_update_frame()
             except BridgeError as err:
                 if not failed:
                     LOGGER.warning("Homey bridge %s: %s", self.serial, err)
                 failed = True
             else:
                 failed = False
-                self._frame = frame
-                self._updated = loop.time()
-                for queue in self._clients.values():
-                    if queue.full():
-                        queue.get_nowait()
-                    queue.put_nowait(frame)
-            await asyncio.sleep(max(0.0, HOMEY_POLL_SECONDS - (loop.time() - started)))
+            delay = max(0.0, HOMEY_POLL_SECONDS - (loop.time() - started))
+
+    async def _async_update_frame(self) -> None:
+        frame = homey_telegram(await self.async_read_shelly(), invert_power=self.invert_power)
+        self._frame = frame
+        self._updated = asyncio.get_running_loop().time()
+        for queue in self._clients.values():
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(frame)
 
     async def _websocket(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(compress=False, max_msg_size=2048, timeout=1)

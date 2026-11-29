@@ -342,6 +342,7 @@ def test_old_3p_entry_migrates_unparseable_key(monkeypatch: MonkeyPatch) -> None
     hass = SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=lambda _entry, **changes: updates.append(changes)))
     entry = SimpleNamespace(
         version=2,
+        minor_version=1,
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_BRIDGE,
             "bridge_protocol": "jackery_3p",
@@ -357,6 +358,7 @@ def test_old_3p_entry_migrates_unparseable_key(monkeypatch: MonkeyPatch) -> None
                 CONF_3P_BIND_KEY: "12345678",
             },
             "version": 3,
+            "minor_version": 2,
         }
     ]
 
@@ -365,9 +367,9 @@ def test_version_2_p1_migration_preserves_data() -> None:
     updates: list[dict] = []
     hass = SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=lambda _entry, **changes: updates.append(changes)))
     data = {CONF_ENTRY_TYPE: ENTRY_TYPE_BRIDGE, CONF_BRIDGE_SERIAL: "AABBCCDDEEFF", CONF_BRIDGE_PORT: 80}
-    entry = SimpleNamespace(version=2, data=data)
+    entry = SimpleNamespace(version=2, minor_version=1, data=data)
     assert asyncio.run(async_migrate_entry(hass, entry))
-    assert updates == [{"data": data, "version": 3}]
+    assert updates == [{"data": data, "version": 3, "minor_version": 2}]
 
 
 def test_shared_reader_uses_digest_auth_and_validates_both_rpc_responses(monkeypatch: MonkeyPatch) -> None:

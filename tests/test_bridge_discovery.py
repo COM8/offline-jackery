@@ -60,6 +60,7 @@ def test_migration_moves_old_default_bridge_to_homewizard_port() -> None:
     hass = SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=lambda _entry, **changes: updates.append(changes)))
     entry = SimpleNamespace(
         version=1,
+        minor_version=1,
         data={"entry_type": "shelly_bridge", "bridge_port": 21001},
     )
 
@@ -68,6 +69,7 @@ def test_migration_moves_old_default_bridge_to_homewizard_port() -> None:
         {
             "data": {"entry_type": "shelly_bridge", "bridge_port": 80},
             "version": 3,
+            "minor_version": 2,
         }
     ]
 

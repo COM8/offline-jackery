@@ -12,6 +12,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 # Home Assistant imports custom integration modules before setup in the import
@@ -43,6 +44,7 @@ from .config_flow import (
     CONF_SHELLY_HOST,
     CONF_SHELLY_PASSWORD,
     CONF_SHELLY_USERNAME,
+    ENTRY_MINOR_VERSION,
     ENTRY_TYPE_BRIDGE,
     ENTRY_VERSION,
     REGION_CODE_LENGTH,
@@ -52,6 +54,8 @@ from .coordinator import OfflineJackeryDataUpdateCoordinator
 from .data import OfflineJackeryConfigEntry, OfflineJackeryData, ShellyBridgeData
 from .homey import HomeyEnergyDongleBridge
 from .jackery_3p import Jackery3PDiscoveryBridge, normalize_bind_key
+from .shelly_reader import BridgeError
+from .telemetry import CONTROL_PATHS, field_for
 
 PLATFORMS = [
     Platform.SENSOR,
@@ -144,21 +148,42 @@ async def async_setup(hass: HomeAssistant, _config: dict) -> bool:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: OfflineJackeryConfigEntry) -> bool:
-    """Preserve P1 settings and replace unparseable provisional 3P keys."""
-    if entry.version >= ENTRY_VERSION:
+    """Migrate bridge settings and retire unsupported SolarVault sensors."""
+    if (entry.version, entry.minor_version) >= (ENTRY_VERSION, ENTRY_MINOR_VERSION):
         return True
 
     data = dict(entry.data)
-    if entry.version == 1 and data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_BRIDGE and data.get(CONF_BRIDGE_PORT) == LEGACY_BRIDGE_PORT:
-        data[CONF_BRIDGE_PORT] = HOMEWIZARD_API_PORT
-    if data.get(CONF_BRIDGE_PROTOCOL) == PROTOCOL_JACKERY_3P:
-        try:
-            data[CONF_3P_BIND_KEY] = normalize_bind_key(data[CONF_3P_BIND_KEY])
-        except ValueError:
-            data[CONF_3P_BIND_KEY] = f"{secrets.randbelow(0x80000000):08X}"
-            LOGGER.warning("Regenerated a 3P discovery key that the Jackery app cannot parse")
-    hass.config_entries.async_update_entry(entry, data=data, version=ENTRY_VERSION)
+    if data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_BRIDGE:
+        if entry.version == 1 and data.get(CONF_BRIDGE_PORT) == LEGACY_BRIDGE_PORT:
+            data[CONF_BRIDGE_PORT] = HOMEWIZARD_API_PORT
+        if entry.version < ENTRY_VERSION and data.get(CONF_BRIDGE_PROTOCOL) == PROTOCOL_JACKERY_3P:
+            try:
+                data[CONF_3P_BIND_KEY] = normalize_bind_key(data[CONF_3P_BIND_KEY])
+            except ValueError:
+                data[CONF_3P_BIND_KEY] = f"{secrets.randbelow(0x80000000):08X}"
+                LOGGER.warning("Regenerated a 3P discovery key that the Jackery app cannot parse")
+    else:
+        _async_disable_retired_sensors(hass, entry, data[CONF_SERIAL_NUMBER])
+    hass.config_entries.async_update_entry(entry, data=data, version=ENTRY_VERSION, minor_version=ENTRY_MINOR_VERSION)
     return True
+
+
+def _async_disable_retired_sensors(hass: HomeAssistant, entry: OfflineJackeryConfigEntry, serial: str) -> None:
+    """Keep registry identities and disable sensors no supported platform provides."""
+    registry = er.async_get(hass)
+    prefix = f"{serial}_"
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if entity.platform != DOMAIN or entity.disabled or entity.domain not in (Platform.SENSOR, Platform.BINARY_SENSOR):
+            continue
+        if not entity.unique_id.startswith(prefix):
+            continue
+        suffix = entity.unique_id.removeprefix(prefix)
+        if entity.domain == Platform.BINARY_SENSOR and suffix == "bluetooth_connection":
+            continue
+        path = suffix.replace("_", ".")
+        field = field_for(path)
+        if field is None or path in CONTROL_PATHS or field.binary != (entity.domain == Platform.BINARY_SENSOR):
+            registry.async_update_entity(entity.entity_id, disabled_by=er.RegistryEntryDisabler.INTEGRATION)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: OfflineJackeryConfigEntry) -> bool:
@@ -196,6 +221,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: OfflineJackeryConfigEntr
             raise ConfigEntryError(str(err)) from err
         try:
             await bridge.async_start()
+        except BridgeError as err:
+            message = f"Could not read the Shelly Pro 3EM: {err}"
+            raise ConfigEntryNotReady(message) from err
         except OSError as err:
             message = f"Could not start the meter bridge on {common['advertise_address']} (HTTP port {common['port']}): {err}"
             raise ConfigEntryNotReady(message) from err

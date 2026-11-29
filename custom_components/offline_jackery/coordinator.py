@@ -17,6 +17,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .bluetooth import SolarVaultClient
+from .config_flow import CONF_SERIAL_NUMBER
 from .const import (
     CONF_SELECTED_BRIDGE_IS_3P,
     CONF_SELECTED_BRIDGE_PROTOCOL,
@@ -159,6 +160,7 @@ class OfflineJackeryDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]])
         if self._backoff.failures:
             LOGGER.info("Jackery Bluetooth connection recovered")
         self._backoff.reset()
+        data["telemetry"]["deviceSn"] = self.config_entry.data[CONF_SERIAL_NUMBER]
         return data
 
     async def async_force_refresh(self) -> None:

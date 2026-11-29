@@ -129,6 +129,7 @@ class SolarVaultClient:
         self._command_lock = asyncio.Lock()
         self._write_characteristic: BleakGATTCharacteristic | None = None
         self._optional_reads = cycle((READ_BATTERY_PACKS, READ_METERS, READ_SMART_PLUGS, READ_WEATHER_PLANS, READ_OTA_VERSIONS))
+        self._missed_optional_reads: set[tuple[int, int]] = set()
         self._accessories: dict[str, dict[str, Any]] = {}
         self._weather: list[dict[str, Any]] = []
 
@@ -236,7 +237,13 @@ class SolarVaultClient:
                 response = await self._async_command(*command, {"devType": query[0]} if query else {})
         except (TimeoutError, RuntimeError) as err:
             LOGGER.debug("Optional SolarVault BLE action %s failed: %s", command[0], err)
+            if command not in self._missed_optional_reads:
+                self._missed_optional_reads.add(command)
+                return
+            # Expire cached readings after a second consecutive missed poll.
             response = {}
+        else:
+            self._missed_optional_reads.discard(command)
         body = response.get("body", response)
         if query is not None:
             _, collection, group = query

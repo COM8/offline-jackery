@@ -85,8 +85,26 @@ def test_optional_ble_reads_stay_separate_from_main_telemetry(monkeypatch: pytes
         assert first == {"telemetry": {"batSoc": 70}, "system": {"soc": 40}, "accessories": {"battery": {"PACK1": {"deviceSn": "PACK1", "inEgy": 9889}}}, "weather": []}
         assert second["accessories"]["meter"]["CT123"]["aPhaseEgy"] == 26899
         assert second["accessories"]["meter"]["DEEF"]["inPw"] == 14
-        assert third["accessories"]["plug"] == {}
+        assert "plug" not in third["accessories"]
         assert "plug" not in second["accessories"]
         assert fifth["accessories"]["firmware"]["SV123"]["versionId"] == "DIY-032"
+
+    asyncio.run(exercise())
+
+
+def test_optional_meter_poll_tolerates_one_miss_and_clears_expired_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = SolarVaultClient(None, b"")
+    meter = {"cts": [{"deviceSn": "METER1", "inPw": 12}]}
+    meter_replies = AsyncMock(side_effect=[meter, TimeoutError, TimeoutError, meter, {"cts": []}])
+
+    async def respond(action_id: int, _message_type: int, _body: dict) -> dict:
+        return await meter_replies() if action_id == 3037 else {}
+
+    monkeypatch.setattr(client, "_async_command", respond)
+    monkeypatch.setattr(client, "_optional_reads", iter([(3037, 110)] * 5))
+
+    async def exercise() -> None:
+        readings = [(await client.async_read())["accessories"]["meter"] for _ in range(5)]
+        assert readings == [{"METER1": meter["cts"][0]}, {"METER1": meter["cts"][0]}, {}, {"METER1": meter["cts"][0]}, {}]
 
     asyncio.run(exercise())
