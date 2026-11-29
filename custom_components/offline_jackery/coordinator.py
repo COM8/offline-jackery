@@ -18,6 +18,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .bluetooth import SolarVaultClient
 from .const import (
+    CONF_SELECTED_BRIDGE_IS_3P,
     CONF_SELECTED_BRIDGE_SERIAL,
     DOMAIN,
     LOGGER,
@@ -78,6 +79,7 @@ class OfflineJackeryDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]])
         self._connection_active: bool | None = None
         self._ever_connected = False
         self._shutting_down = False
+        self._meter_selection_lock = asyncio.Lock()
 
     @property
     def connected(self) -> bool:
@@ -217,34 +219,43 @@ class OfflineJackeryDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]])
         await asyncio.sleep(0.2)
         await self.async_force_refresh()
 
-    async def async_select_meter_bridge(self, serial: str | None) -> None:
+    async def async_select_meter_bridge(self, serial: str | None, *, bind_key: str | None = None) -> None:
         """Select a local bridge or return to the device's other meter setup."""
-        previous = self.config_entry.options.get(CONF_SELECTED_BRIDGE_SERIAL)
-        if previous == serial:
-            await self.async_set_follow_meter(True)
-            return
-        if not self.connected or self._client is None:
+        async with self._meter_selection_lock:
+            previous = self.config_entry.options.get(CONF_SELECTED_BRIDGE_SERIAL)
+            previous_is_3p = self.config_entry.options.get(CONF_SELECTED_BRIDGE_IS_3P, False)
+            is_3p = bind_key is not None
+            if (previous, previous_is_3p) == (serial, is_3p):
+                await self.async_set_follow_meter(True)
+                return
+            if not self.connected:
+                await self.async_force_refresh()
+            client = self._client
+            if client is None:
+                raise ConnectionError("Jackery device is unavailable")
+
+            if previous:
+                unbind = client.async_unbind_local_3p_meter if previous_is_3p else client.async_unbind_local_p1_meter
+                await unbind(previous)
+                self._store_selected_bridge(None)
+            if serial:
+                if bind_key is None:
+                    await client.async_bind_local_p1_meter(serial)
+                else:
+                    await client.async_bind_local_3p_meter(serial, bind_key)
+                self._store_selected_bridge(serial, is_3p=is_3p)
+            await client.async_set_follow_meter(True)
+            await asyncio.sleep(0.2)
             await self.async_force_refresh()
-        if self._client is None:
-            raise ConnectionError("Jackery device is unavailable")
 
-        if previous:
-            await self._client.async_unbind_local_p1_meter(previous)
-            self._store_selected_bridge(None)
-        if serial:
-            await self._client.async_bind_local_p1_meter(serial)
-            self._store_selected_bridge(serial)
-        await self._client.async_set_follow_meter(True)
-        await asyncio.sleep(0.2)
-        await self.async_force_refresh()
-
-    def _store_selected_bridge(self, serial: str | None) -> None:
+    def _store_selected_bridge(self, serial: str | None, *, is_3p: bool = False) -> None:
         """Persist the local bridge that this integration bound."""
         self.hass.config_entries.async_update_entry(
             self.config_entry,
             options={
                 **self.config_entry.options,
                 CONF_SELECTED_BRIDGE_SERIAL: serial,
+                CONF_SELECTED_BRIDGE_IS_3P: is_3p,
             },
         )
 

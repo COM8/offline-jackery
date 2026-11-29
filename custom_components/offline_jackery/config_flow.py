@@ -94,7 +94,7 @@ def _check_port_available(port: int) -> bool:
     return True
 
 
-async def _ensure_3p_listener_available(hass: Any, port: int) -> None:
+async def _ensure_bridge_listener_available(hass: Any, port: int) -> None:
     if listener_for(hass, port).runner is None and not await hass.async_add_executor_job(_check_port_available, port):
         raise BridgeConfigError("listener_unavailable")
 
@@ -116,7 +116,7 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         del user_input
         return self.async_show_menu(
             step_id="user",
-            menu_options={"jackery": "Jackery SolarVault", "shelly_bridge": "Local Shelly Pro 3EM <-> HomeWizard P1 bridge", "jackery_3p_bridge": "Experimental Jackery Smart Meter 3P discovery mock"},
+            menu_options={"jackery": "Jackery SolarVault", "shelly_bridge": "Local Shelly Pro 3EM <-> HomeWizard P1 bridge", "jackery_3p_bridge": "Experimental Jackery Smart Meter 3P bridge"},
         )
 
     async def async_step_jackery(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
@@ -174,10 +174,10 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         return await self._async_step_bridge(PROTOCOL_HOMEWIZARD_P1, user_input)
 
     async def async_step_jackery_3p_bridge(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
-        """Configure a discovery-only 3P mock."""
+        """Configure a local Smart Meter 3P bridge."""
         return await self._async_step_bridge(PROTOCOL_JACKERY_3P, user_input)
 
-    async def _async_step_bridge(self, protocol: str, user_input: dict[str, Any] | None) -> config_entries.ConfigFlowResult:  # noqa: PLR0912, PLR0915
+    async def _async_step_bridge(self, protocol: str, user_input: dict[str, Any] | None) -> config_entries.ConfigFlowResult:  # noqa: PLR0912
         errors: dict[str, str] = {}
         suggested_serial = secrets.token_hex(6).upper()
         is_3p = protocol == PROTOCOL_JACKERY_3P
@@ -208,13 +208,13 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     "advertise_address": user_input[CONF_ADVERTISE_ADDRESS],
                     "username": user_input[CONF_SHELLY_USERNAME],
                     "password": (user_input.get(CONF_SHELLY_PASSWORD, "") if user_input[CONF_SHELLY_AUTH] else ""),
+                    "invert_power": user_input.get(CONF_INVERT_POWER, False),
                 }
-                bridge = Jackery3PDiscoveryBridge(**common, bind_key=bind_key) if is_3p else ShellySolarVaultBridge(**common, invert_power=user_input[CONF_INVERT_POWER])
+                bridge = Jackery3PDiscoveryBridge(**common, bind_key=bind_key) if is_3p else ShellySolarVaultBridge(**common)
                 reading = await bridge.async_read_shelly()
                 if not is_3p:
-                    homewizard_measurement(reading, invert_power=user_input[CONF_INVERT_POWER])
-                if is_3p:
-                    await _ensure_3p_listener_available(self.hass, port)
+                    homewizard_measurement(reading, invert_power=common["invert_power"])
+                await _ensure_bridge_listener_available(self.hass, port)
             except BridgeConfigError as err:
                 errors["base"] = str(err)
             except BridgeError, ValueError:
@@ -238,7 +238,7 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     )
                     if is_3p:
                         data[CONF_3P_BIND_KEY] = bind_key
-                    label = "Jackery Smart Meter 3P discovery mock" if is_3p else "Shelly Pro 3EM <-> HomeWizard P1 bridge"
+                    label = "Jackery Smart Meter 3P bridge" if is_3p else "Shelly Pro 3EM <-> HomeWizard P1 bridge"
                     return self.async_create_entry(title=f"{label} {serial[-6:]}", data=data)
 
         fields: dict = {
@@ -249,11 +249,10 @@ class OfflineJackeryFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required(CONF_SHELLY_AUTH, default=False): selector.BooleanSelector(),
             vol.Required(CONF_SHELLY_USERNAME, default="admin"): selector.TextSelector(),
             vol.Optional(CONF_SHELLY_PASSWORD): selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
+            vol.Required(CONF_INVERT_POWER, default=False): selector.BooleanSelector(),
         }
         if is_3p:
             fields[vol.Required(CONF_3P_BIND_KEY, default=f"{secrets.randbelow(0x80000000):08X}")] = selector.TextSelector()
-        else:
-            fields[vol.Required(CONF_INVERT_POWER, default=False)] = selector.BooleanSelector()
         return self.async_show_form(
             step_id="jackery_3p_bridge" if is_3p else "shelly_bridge",
             data_schema=vol.Schema(fields),

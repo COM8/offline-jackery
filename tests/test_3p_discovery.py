@@ -1,9 +1,10 @@
 # Copyright (C) 2026 Fabian Sauter
 
-"""Discovery-only 3P and shared P1/3P runtime contracts."""
+"""Local 3P discovery, HTTP, and shared bridge contracts."""
 
 import asyncio
 import json
+from collections.abc import Awaitable
 from types import SimpleNamespace
 from typing import Self
 
@@ -74,6 +75,16 @@ def test_missing_shelly_field_is_rejected() -> None:
         validate_measurement(value)
 
 
+@pytest.mark.parametrize("power", [float("nan"), float("inf")])
+def test_nonfinite_shelly_reading_does_not_replace_snapshot(power: float) -> None:
+    snapshot = ShellySnapshot()
+    snapshot.record(reading(50))
+    with pytest.raises(BridgeError, match="non-finite"):
+        snapshot.record(reading(power))
+    measurement, _ = snapshot.current()
+    assert measurement["total_act_power"] == 50
+
+
 def test_3p_dns_sd_shape_and_validation() -> None:
     service = jackery_3p_service_info(serial="abc123def456", bind_key="0123ABCD", address="192.0.2.10", port=80)
     instance = service.name.removesuffix("._jackery_power._tcp.local.")
@@ -83,10 +94,12 @@ def test_3p_dns_sd_shape_and_validation() -> None:
     assert service.server == "jackery3p-abc123def456-0123abcd.local."
     assert service.parsed_addresses() == ["192.0.2.10"]
     assert service.port == 80
-    assert service.properties == {}
+    assert service.properties == {b"sn": b"ABC123DEF456", b"type": b"4003", b"ip": b"192.0.2.10"}
     assert instance_name_from_service_info(service, strict=False) == instance
     with pytest.raises(ValueError, match="serial"):
         normalize_3p_serial("invalid-serial")
+    with pytest.raises(ValueError, match="serial"):
+        normalize_3p_serial("A" * 16)
     with pytest.raises(ValueError, match="bind key"):
         normalize_bind_key("not-hex")
     with pytest.raises(ValueError, match="signed 32-bit"):
@@ -133,7 +146,7 @@ def test_listener_owns_routes_independently(monkeypatch: MonkeyPatch) -> None:
     asyncio.run(exercise())
 
 
-def test_3p_diagnostics_and_reserved_route_are_discovery_only() -> None:
+def test_3p_serves_device_info_and_fresh_measurements() -> None:
     hass = SimpleNamespace(data={})
     bridge = Jackery3PDiscoveryBridge(
         hass,
@@ -143,39 +156,69 @@ def test_3p_diagnostics_and_reserved_route_are_discovery_only() -> None:
         advertise_address="192.0.2.10",
         port=80,
     )
-    assert bridge.diagnostics["verification_level"] == "discovery_only"
-    assert bridge.diagnostics["app_recognized"] is False
-    assert bridge.diagnostics["bound"] is False
+    assert bridge.diagnostics["verification_level"] == "local_protocol"
+    assert bridge.diagnostics["measurement_responses"] == 0
+    info = asyncio.run(bridge._device_info(None))  # noqa: SLF001
+    assert info.status == 200
+    assert json.loads(info.body)["sn"] == "ABC123DEF456"
+    assert json.loads(info.body)["type"] == 4003
+
     response = asyncio.run(bridge._measurement(None))  # noqa: SLF001
     assert response.status == 503
-    assert json.loads(response.body)["status"] == "unverified"
+    bridge.snapshot.record(reading(-20))
+    response = asyncio.run(bridge._measurement(None))  # noqa: SLF001
+    assert response.status == 200
+    assert response.content_type == "application/json"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert json.loads(response.body) == {
+        "power": -20,
+        "power1": -10,
+        "power2": -10,
+        "power3": 0,
+        "volt1": 230,
+        "volt2": 231,
+        "volt3": 232,
+        "curr1": 0.1,
+        "curr2": 0.2,
+        "curr3": 0.3,
+    }
+    bridge.snapshot.updated -= 6
+    stale = asyncio.run(bridge._measurement(None))  # noqa: SLF001
+    assert stale.status == 503
+    assert "power" not in json.loads(stale.body)
+    assert bridge.diagnostics["measurement_responses"] == 1
 
 
-def test_p1_selector_excludes_3p_mock() -> None:
+def test_meter_selector_lists_both_local_protocols() -> None:
     p1 = SimpleNamespace(
         data={CONF_ENTRY_TYPE: ENTRY_TYPE_BRIDGE, CONF_BRIDGE_SERIAL: "AABBCCDDEEFF"},
         state=ConfigEntryState.LOADED,
         title="P1 bridge",
     )
     three_phase = SimpleNamespace(
-        data={CONF_ENTRY_TYPE: ENTRY_TYPE_BRIDGE, "bridge_protocol": "jackery_3p", CONF_BRIDGE_SERIAL: "ABC123DEF456"},
+        data={CONF_ENTRY_TYPE: ENTRY_TYPE_BRIDGE, "bridge_protocol": "jackery_3p", CONF_BRIDGE_SERIAL: "ABC123DEF456", CONF_3P_BIND_KEY: "0123ABCD"},
         state=ConfigEntryState.LOADED,
-        title="3P discovery mock",
+        title="3P bridge",
     )
     selector = SimpleNamespace(_hass=SimpleNamespace(config_entries=SimpleNamespace(async_entries=lambda _domain: [p1, three_phase])))
-    assert OfflineJackeryMeterSourceSelect._bridges(selector) == {"P1 bridge · DDEEFF": "AABBCCDDEEFF"}  # noqa: SLF001
+    assert OfflineJackeryMeterSourceSelect._bridges(selector) == {"P1 bridge · DDEEFF": p1, "3P bridge · DEF456": three_phase}  # noqa: SLF001
 
 
 def test_3p_advertisement_registers_and_withdraws(monkeypatch: MonkeyPatch) -> None:
     events: list[str] = []
 
+    async def broadcast() -> None:
+        pass
+
     class FakeZeroconf:
-        async def async_register_service(self, _service: object, *, strict: bool = True) -> None:
+        async def async_register_service(self, _service: object, *, strict: bool = True) -> Awaitable[None]:
             assert strict is False
             events.append("register")
+            return broadcast()
 
-        async def async_unregister_service(self, _service: object) -> None:
+        async def async_unregister_service(self, _service: object) -> Awaitable[None]:
             events.append("unregister")
+            return broadcast()
 
     async def get_instance(_hass: object) -> FakeZeroconf:
         return FakeZeroconf()
@@ -237,7 +280,7 @@ def test_3p_flow_coexists_with_p1_and_rejects_bad_identity(monkeypatch: MonkeyPa
         CONF_SHELLY_USERNAME: "admin",
     }
     result = asyncio.run(flow.async_step_jackery_3p_bridge(values))
-    assert result["title"].startswith("Jackery Smart Meter 3P discovery mock")
+    assert result["title"].startswith("Jackery Smart Meter 3P bridge")
     assert result["data"][CONF_3P_BIND_KEY] == "0123ABCD"
     bad = asyncio.run(flow.async_step_jackery_3p_bridge({**values, CONF_BRIDGE_SERIAL: "bad-serial"}))
     assert bad["errors"]["base"] == "invalid_identity"

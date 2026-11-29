@@ -15,6 +15,7 @@ from bleak.backends.device import BLEDevice
 from bleak_retry_connector import establish_connection
 
 from .bridge import normalize_serial
+from .jackery_3p import normalize_3p_serial, normalize_bind_key
 from .protocol import (
     JACKERY_SERVICE_UUID,
     NOTIFY_CHARACTERISTIC_UUID,
@@ -49,6 +50,8 @@ def binding_failures(results: object, serial: str) -> list[dict[str, Any]]:
             continue
         item_serial = item.get("deviceSn")
         if item.get("code") == ALREADY_BOUND and isinstance(item_serial, str):
+            if item_serial.strip().upper() == serial:
+                continue
             try:
                 if normalize_serial(item_serial) == serial:
                     continue
@@ -238,22 +241,23 @@ class SolarVaultClient:
 
     async def async_bind_local_p1_meter(self, serial: str) -> None:
         """Bind a locally advertised HomeWizard-compatible meter."""
-        serial = normalize_serial(serial)
+        await self._async_bind_local_meter(normalize_serial(serial), device_type=4, subtype=5, name="p1meter", phase=0, bind_key=0)
+
+    async def async_bind_local_3p_meter(self, serial: str, bind_key: str) -> None:
+        """Bind a CT meter using aggregate power from all three phases."""
+        await self._async_bind_local_meter(
+            normalize_3p_serial(serial),
+            device_type=3,
+            subtype=5,
+            name="HTO907A",
+            phase=4,
+            bind_key=int(normalize_bind_key(bind_key), 16),
+        )
+
+    async def _async_bind_local_meter(self, serial: str, *, device_type: int, subtype: int, name: str, phase: int, bind_key: int) -> None:
         response = await self._async_command(
             *BIND_SMART_METER,
-            {
-                "smart": [
-                    {
-                        "deviceSn": serial,
-                        "devType": 4,
-                        "subType": 5,
-                        "scanName": "p1meter",
-                        "param": 0,
-                        "linkType": "",
-                        "bindKey": 0,
-                    }
-                ]
-            },
+            {"smart": [{"deviceSn": serial, "devType": device_type, "subType": subtype, "scanName": name, "param": phase, "linkType": "", "bindKey": bind_key}]},
         )
         results = response.get("smart")
         failed = binding_failures(results, serial)
@@ -265,5 +269,8 @@ class SolarVaultClient:
 
     async def async_unbind_local_p1_meter(self, serial: str) -> None:
         """Unbind one local HomeWizard-compatible meter by serial."""
-        serial = normalize_serial(serial)
-        await self._async_command(*UNBIND_SMART_METER, {"deviceSn": serial})
+        await self._async_command(*UNBIND_SMART_METER, {"deviceSn": normalize_serial(serial)})
+
+    async def async_unbind_local_3p_meter(self, serial: str) -> None:
+        """Unbind one local CT meter by serial."""
+        await self._async_command(*UNBIND_SMART_METER, {"deviceSn": normalize_3p_serial(serial)})

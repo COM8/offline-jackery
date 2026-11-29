@@ -5,18 +5,19 @@
 from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .config_flow import (
+    CONF_3P_BIND_KEY,
     CONF_BRIDGE_PROTOCOL,
     CONF_BRIDGE_SERIAL,
     CONF_ENTRY_TYPE,
     ENTRY_TYPE_BRIDGE,
-    PROTOCOL_HOMEWIZARD_P1,
+    PROTOCOL_JACKERY_3P,
 )
-from .const import CONF_SELECTED_BRIDGE_SERIAL, DOMAIN
+from .const import CONF_SELECTED_BRIDGE_IS_3P, CONF_SELECTED_BRIDGE_SERIAL, DOMAIN
 from .coordinator import OfflineJackeryDataUpdateCoordinator
 from .data import OfflineJackeryConfigEntry
 from .entity import OfflineJackeryEntity
@@ -48,15 +49,15 @@ class OfflineJackeryMeterSourceSelect(OfflineJackeryEntity, SelectEntity):
         self._hass = hass
         self._set_unique_id("smart_meter_source")
 
-    def _bridges(self) -> dict[str, str]:
-        """Return display label to serial mappings for loaded bridges."""
-        bridges: dict[str, str] = {}
+    def _bridges(self) -> dict[str, ConfigEntry]:
+        """Return loaded bridges by display label."""
+        bridges: dict[str, ConfigEntry] = {}
         for entry in self._hass.config_entries.async_entries(DOMAIN):
-            if entry.data.get(CONF_ENTRY_TYPE) != ENTRY_TYPE_BRIDGE or entry.data.get(CONF_BRIDGE_PROTOCOL, PROTOCOL_HOMEWIZARD_P1) != PROTOCOL_HOMEWIZARD_P1 or entry.state is not ConfigEntryState.LOADED:
+            if entry.data.get(CONF_ENTRY_TYPE) != ENTRY_TYPE_BRIDGE or entry.state is not ConfigEntryState.LOADED:
                 continue
             serial = entry.data[CONF_BRIDGE_SERIAL]
             label = f"{entry.title} · {serial[-6:]}"
-            bridges[label] = serial
+            bridges[label] = entry
         return bridges
 
     @property
@@ -67,10 +68,12 @@ class OfflineJackeryMeterSourceSelect(OfflineJackeryEntity, SelectEntity):
     @property
     def current_option(self) -> str:
         """Return the selected bridge label or the non-local fallback."""
-        selected = self.coordinator.config_entry.options.get(CONF_SELECTED_BRIDGE_SERIAL)
+        options = self.coordinator.config_entry.options
+        selected = options.get(CONF_SELECTED_BRIDGE_SERIAL)
         if selected:
-            for label, serial in self._bridges().items():
-                if serial == selected:
+            for label, entry in self._bridges().items():
+                is_3p = entry.data.get(CONF_BRIDGE_PROTOCOL) == PROTOCOL_JACKERY_3P
+                if entry.data[CONF_BRIDGE_SERIAL] == selected and is_3p == options.get(CONF_SELECTED_BRIDGE_IS_3P, False):
                     return label
         return CURRENT_CONFIGURATION
 
@@ -80,4 +83,9 @@ class OfflineJackeryMeterSourceSelect(OfflineJackeryEntity, SelectEntity):
         if option != CURRENT_CONFIGURATION and option not in bridges:
             message: str = f"Unknown or unloaded local bridge: {option}"
             raise ValueError(message)
-        await self.coordinator.async_select_meter_bridge(bridges.get(option))
+        entry = bridges.get(option)
+        if entry is None:
+            await self.coordinator.async_select_meter_bridge(None)
+        else:
+            bind_key = entry.data[CONF_3P_BIND_KEY] if entry.data.get(CONF_BRIDGE_PROTOCOL) == PROTOCOL_JACKERY_3P else None
+            await self.coordinator.async_select_meter_bridge(entry.data[CONF_BRIDGE_SERIAL], bind_key=bind_key)

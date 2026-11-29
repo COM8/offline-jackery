@@ -7,12 +7,12 @@
         "menu_options": {
           "jackery": "Jackery SolarVault",
           "shelly_bridge": "Local Shelly Pro 3EM <-> HomeWizard P1 bridge",
-          "jackery_3p_bridge": "Experimental Jackery Smart Meter 3P discovery mock"
+          "jackery_3p_bridge": "Experimental Jackery Smart Meter 3P bridge"
         },
         "menu_option_descriptions": {
           "jackery": "Connect directly to a SolarVault over Bluetooth.",
           "shelly_bridge": "Expose local Shelly power readings as a HomeWizard P1 meter for a SolarVault.",
-          "jackery_3p_bridge": "Advertise an experimental 3P identity. App recognition, binding, and live metering are not verified."
+          "jackery_3p_bridge": "Serve Shelly Pro 3EM readings as a local Jackery Smart Meter 3P."
         }
       },
       "jackery": {
@@ -56,27 +56,29 @@
         }
       },
       "jackery_3p_bridge": {
-        "title": "Add experimental Jackery Smart Meter 3P discovery mock",
-        "description": "Discovery only: the service may be visible on the LAN, but app recognition, binding, and live metering are unverified. The Jackery app may require a cloud registered accessory identity. Use the Home Assistant host's reachable LAN IPv4 address and port 80. The serial and bind key are provisional until compared with a physical 3P.",
+        "title": "Add experimental Jackery Smart Meter 3P bridge",
+        "description": "This serves local Shelly readings using the SolarVault 3P protocol. Use the Home Assistant host's reachable LAN IPv4 address and TCP port 80. Select this bridge from the SolarVault's Smart-meter source control to bind over Bluetooth.",
         "data": {
           "shelly_host": "Shelly hostname, IP, or base URL",
-          "bridge_serial": "Provisional 3P serial (6 to 24 letters or digits)",
+          "bridge_serial": "Virtual 3P serial (6 to 15 letters or digits)",
           "jackery_3p_bind_key": "Provisional hexadecimal bind key",
           "bridge_port": "Local HTTP port",
           "advertise_address": "Home Assistant LAN IPv4 address",
           "shelly_authentication": "Shelly requires authentication",
           "shelly_username": "Shelly username",
-          "shelly_password": "Shelly password"
+          "shelly_password": "Shelly password",
+          "invert_power": "Invert import/export power sign"
         },
         "data_description": {
           "shelly_host": "The Shelly's local address, for example 192.168.1.50 or {local_url}.",
-          "bridge_serial": "A virtual serial used in the experimental DNS-SD instance name.",
+          "bridge_serial": "A stable virtual serial advertised in the DNS-SD name and TXT record.",
           "jackery_3p_bind_key": "A hexadecimal number from 00000000 to 7FFFFFFF. The app parses it as a signed 32-bit integer. This provisional value is advertised; do not use an account or device secret.",
-          "bridge_port": "The local listener port; port 80 is the current research target.",
+          "bridge_port": "SolarVault connects to TCP port 80. A different listener port requires forwarding TCP 80 on the advertised address.",
           "advertise_address": "The LAN IPv4 address of the Home Assistant machine.",
           "shelly_authentication": "Enable only if local RPC authentication is configured on the Shelly.",
           "shelly_username": "Usually admin for Shelly Gen2 devices.",
-          "shelly_password": "Stored in Home Assistant config-entry storage."
+          "shelly_password": "Stored in Home Assistant config-entry storage.",
+          "invert_power": "Enable if import and export are reversed on the SolarVault."
         }
       },
       "system": {

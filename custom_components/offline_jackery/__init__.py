@@ -10,7 +10,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -172,6 +172,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OfflineJackeryConfigEntr
             "port": entry.data[CONF_BRIDGE_PORT],
             "advertise_address": entry.data[CONF_ADVERTISE_ADDRESS],
             "username": entry.data.get(CONF_SHELLY_USERNAME, "admin"),
+            "invert_power": entry.data.get(CONF_INVERT_POWER, False),
             "password": (
                 entry.data.get(CONF_SHELLY_PASSWORD, "")
                 if entry.data.get(
@@ -182,14 +183,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: OfflineJackeryConfigEntr
             ),
         }
         protocol = entry.data.get(CONF_BRIDGE_PROTOCOL, PROTOCOL_HOMEWIZARD_P1)
-        if protocol == PROTOCOL_JACKERY_3P:
-            bridge = Jackery3PDiscoveryBridge(**common, bind_key=entry.data[CONF_3P_BIND_KEY])
-        elif protocol == PROTOCOL_HOMEWIZARD_P1:
-            bridge = ShellySolarVaultBridge(**common, invert_power=entry.data.get(CONF_INVERT_POWER, False))
-        else:
-            message = f"Unknown bridge protocol: {protocol}"
-            raise ValueError(message)
-        await bridge.async_start()
+        try:
+            if protocol == PROTOCOL_JACKERY_3P:
+                bridge = Jackery3PDiscoveryBridge(**common, bind_key=entry.data[CONF_3P_BIND_KEY])
+            elif protocol == PROTOCOL_HOMEWIZARD_P1:
+                bridge = ShellySolarVaultBridge(**common)
+            else:
+                message = f"Unknown bridge protocol: {protocol}"
+                raise ConfigEntryError(message)
+        except ValueError as err:
+            raise ConfigEntryError(str(err)) from err
+        try:
+            await bridge.async_start()
+        except OSError as err:
+            message = f"Could not start the meter bridge on {common['advertise_address']} (HTTP port {common['port']}): {err}"
+            raise ConfigEntryNotReady(message) from err
         entry.runtime_data = ShellyBridgeData(bridge)
         return True
 

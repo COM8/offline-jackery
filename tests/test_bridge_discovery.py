@@ -5,14 +5,34 @@
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+from zeroconf import DNSIncoming, DNSOutgoing, Zeroconf
+
 from custom_components.offline_jackery import async_migrate_entry
 from custom_components.offline_jackery.bridge import (
     HOMEWIZARD_API_PORT,
+    HomeWizardZeroconf,
     homewizard_json_response,
     homewizard_measurement,
     homewizard_service_info,
     shelly_rpc_url,
 )
+
+
+def test_homewizard_ptr_reply_delivers_txt_before_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    info = homewizard_service_info(serial="AABBCCDDEEFF", address="192.0.2.10", port=80)
+    out = DNSOutgoing(0x8400)
+    out.add_answer_at_time(info.dns_pointer(), 0)
+    out.add_additional_answer(info.dns_addresses()[0])
+    out.add_additional_answer(info.dns_text())
+    out.add_additional_answer(info.dns_service())
+    packets = []
+    monkeypatch.setattr(Zeroconf, "async_send", lambda _self, message, *_args, **_kwargs: packets.extend(message.packets()))
+
+    object.__new__(HomeWizardZeroconf).async_send(out)
+
+    records = DNSIncoming(packets[0]).answers()
+    assert [record.type for record in records] == [12, 33, 16, 1]
 
 
 def test_homewizard_service_info_matches_api_v1_discovery() -> None:

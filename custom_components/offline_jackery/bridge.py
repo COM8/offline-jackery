@@ -11,9 +11,9 @@ import time
 from typing import Any
 
 from aiohttp import web
-from homeassistant.components import zeroconf
 from homeassistant.core import HomeAssistant
-from zeroconf import ServiceInfo
+from zeroconf import DNSAddress, DNSOutgoing, DNSPointer, DNSService, DNSText, ServiceInfo, Zeroconf
+from zeroconf.asyncio import AsyncZeroconf
 
 from .bridge_listener import listener_for
 from .const import LOGGER
@@ -25,6 +25,18 @@ SERVICE_TYPE = "_hwenergy._tcp.local."
 HOMEWIZARD_API_PORT = 80
 POLL_SECONDS = 1.0
 SERIAL_LENGTH = 12
+_P1_RECORD_ORDER = {DNSPointer: 0, DNSService: 1, DNSText: 2, DNSAddress: 3}
+
+
+class HomeWizardZeroconf(Zeroconf):
+    """Send PTR and TXT before the A record that triggers the SolarVault lookup."""
+
+    def async_send(self, out: DNSOutgoing, *args: Any, **kwargs: Any) -> None:
+        # Zeroconf gathers additional records in a set. An address sent before
+        # TXT makes BEMS 1.6.0 attempt the lookup before it has the serial/path.
+        out.answers.sort(key=lambda answer: _P1_RECORD_ORDER.get(type(answer[0]), 4))
+        out.additionals.sort(key=lambda record: _P1_RECORD_ORDER.get(type(record), 4))
+        super().async_send(out, *args, **kwargs)
 
 
 def normalize_serial(value: str) -> str:
@@ -122,7 +134,7 @@ class ShellySolarVaultBridge:
         self._listener = listener_for(hass, port)
         self._route_owner = f"p1:{self.serial}"
         self._routes_claimed = False
-        self._service: ServiceInfo | None = None
+        self._zeroconf: AsyncZeroconf | None = None
 
     async def async_read_shelly(self) -> dict[str, Any]:
         """Read and validate the local Shelly endpoint."""
@@ -142,38 +154,30 @@ class ShellySolarVaultBridge:
             routes.update({("HEAD", path): handler for (_, path), handler in list(routes.items())})
             await self._listener.claim(self._route_owner, routes)
             self._routes_claimed = True
+            self._task = self.hass.async_create_background_task(self._poll(), f"offline_jackery_bridge_{self.serial}")
+            service = homewizard_service_info(serial=self.serial, address=self.address, port=self.port)
+            # Keep response ordering scoped to this bridge and its LAN interface.
+            self._zeroconf = AsyncZeroconf(zc=HomeWizardZeroconf(interfaces=[self.address]))
+            await (await self._zeroconf.async_register_service(service))
         except Exception:
             await self.async_stop()
             raise
-
-        self._task = self.hass.async_create_background_task(self._poll(), f"offline_jackery_bridge_{self.serial}")
-        service = homewizard_service_info(
-            serial=self.serial,
-            address=self.address,
-            port=self.port,
-        )
-        try:
-            instance = await zeroconf.async_get_async_instance(self.hass)
-            await instance.async_register_service(service)
-        except Exception:
-            await self.async_stop()
-            raise
-        self._service = service
 
     async def async_stop(self) -> None:
         """Withdraw mDNS and release all resources."""
-        if self._service is not None:
-            instance = await zeroconf.async_get_async_instance(self.hass)
-            await instance.async_unregister_service(self._service)
-            self._service = None
-        if self._task is not None:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
-            self._task = None
-        if self._routes_claimed:
-            await self._listener.release(self._route_owner)
-            self._routes_claimed = False
-        await self.reader.close()
+        try:
+            if self._zeroconf is not None:
+                instance, self._zeroconf = self._zeroconf, None
+                await instance.async_close()
+        finally:
+            if self._task is not None:
+                self._task.cancel()
+                await asyncio.gather(self._task, return_exceptions=True)
+                self._task = None
+            if self._routes_claimed:
+                await self._listener.release(self._route_owner)
+                self._routes_claimed = False
+            await self.reader.close()
 
     async def _poll(self) -> None:
         while True:

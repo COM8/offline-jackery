@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -35,12 +36,19 @@ def shelly_rpc_url(host: str, *, method: str = "EM.GetStatus") -> str:
 
 
 def required_number(source: dict[str, Any], key: str) -> float:
-    """Reject absent or nonnumeric fields, including booleans."""
+    """Reject values that cannot be published as finite JSON numbers."""
     value = source.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         message = f"Shelly response is missing numeric field {key!r}"
         raise BridgeError(message)
-    return float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite(number):
+        message = f"Shelly response has non-finite numeric field {key!r}"
+        raise BridgeError(message)
+    return number
 
 
 def validate_measurement(value: dict[str, Any]) -> None:
